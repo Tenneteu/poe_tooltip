@@ -50,4 +50,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:RELEASE_TAG
-          gh release create $tag poe_tooltip.zip --verify-tag --title "Tooltip $tag (test version)" --notes "Untested test version. It passed simulated tests only and has not been tried in the game yet. It may miss the tooltip or hide overlays in the wrong place, and it writes dump files that can contain chat text into its own dumps folder. They are not sent anywhere."
+          gh release create $tag poe_tooltip.zip --verify-tag --title "Tooltip $tag" --generate-notes
