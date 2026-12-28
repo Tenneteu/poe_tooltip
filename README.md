@@ -1,6 +1,6 @@
 # Tooltip
 
-> **Test version.** 0.1.1 found item tooltips in the game but also showed frames where there was no tooltip. 0.1.2 fixes that and has passed simulated tests only.
+> **Test version.** 0.1.1 found item tooltips in the game but also showed frames where there was no tooltip. 0.1.3 fixes that and has passed simulated tests only.
 
 A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows a tooltip. Everything beside the tooltip stays visible. It works while a bag, stash or shop is open.
 

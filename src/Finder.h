@@ -32,12 +32,9 @@ inline bool tooltipSized(const Rect& r, float screenW, float screenH) {
     return std::isfinite(r.x + r.y + r.w + r.h) && r.w >= 110 * k && r.h >= 34 * k && r.w <= screenW * .6f && r.h <= screenH &&
            r.x < screenW && r.y < screenH && r.right() > 0 && r.bottom() > 0;
 }
-inline float distance(const Rect& r, float x, float y) {
-    return std::hypot(std::max({r.x - x, 0.f, x - r.right()}), std::max({r.y - y, 0.f, y - r.bottom()}));
-}
-// Beside its element, never far away and never under the pointer.
-inline bool belongs(const Rect& tooltip, const Rect& area, float px, float py, float screenW, float screenH) {
-    if (!tooltipSized(tooltip, screenW, screenH) || tooltip.contains(px, py)) return false;
+// At its element. A tall one can cover the pointer when there is no room beside the item.
+inline bool belongs(const Rect& tooltip, const Rect& area, float screenW, float screenH) {
+    if (!tooltipSized(tooltip, screenW, screenH)) return false;
     const float dx = std::max({tooltip.x - area.right(), 0.f, area.x - tooltip.right()}), dy = std::max({tooltip.y - area.bottom(), 0.f, area.y - tooltip.bottom()});
     return std::hypot(dx, dy) < 80 * screenH / 1440;
 }
@@ -47,7 +44,7 @@ inline std::vector<Node> under(const std::vector<Node>& nodes, float px, float p
     std::vector<Node> out;
     for (auto& n : nodes) if (n.ok && n.depth > 0 && n.rect.contains(px, py) && n.rect.w <= 300 * k && n.rect.h <= 500 * k) out.push_back(n);
     std::stable_sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.rect.w * a.rect.h < b.rect.w * b.rect.h; });
-    if (out.size() > 5) out.resize(5);
+    if (out.size() > 16) out.resize(16);     // a stash slot is several elements of the same size, and only one is the item
     return out;
 }
 

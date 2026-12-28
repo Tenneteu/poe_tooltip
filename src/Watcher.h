@@ -129,17 +129,17 @@ private:
         m_links.learn(m_nodes, read);
         const auto candidates = under(m_nodes, px, py, h);
         for (auto& n : candidates)
-            if (auto f = check(n, m_links.at(n.id, m_links.tooltip, read), px, py, w, h); f.id) { m_worked = true; return {f}; }
+            if (auto f = check(n, m_links.at(n.id, m_links.tooltip, read), w, h); f.id) { m_worked = true; return {f}; }
         // After a game patch the place can differ. Then it is searched once, inside the hovered item only.
         if (m_worked || now - m_stillAt < 300) return {};
         for (auto& n : candidates) if (n.rect.w >= 45 * h / 1440 && n.rect.h >= 45 * h / 1440)
             for (int offset = 0; offset < Links::kSize; offset += 8)
-                if (auto f = check(n, m_links.at(n.id, offset, read), px, py, w, h); f.id && framed(f.id)) { m_links.tooltip = offset; return {f}; }
+                if (auto f = check(n, m_links.at(n.id, offset, read), w, h); f.id && framed(f.id)) { m_links.tooltip = offset; return {f}; }
         return {};
     }
-    Found check(const Node& owner, uintptr_t id, float px, float py, float w, float h) {
+    Found check(const Node& owner, uintptr_t id, float w, float h) {
         Rect r;
-        if (!id || !m_ctx->Ui.IsVisible(id) || !m_ctx->Ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h) || !belongs(r, owner.rect, px, py, w, h)) return {};
+        if (!id || !m_ctx->Ui.IsVisible(id) || !m_ctx->Ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h) || !belongs(r, owner.rect, w, h)) return {};
         if (id != m_accepted) {
             const auto parts = subtree({id}, 8, 400);
             if (std::none_of(parts.begin(), parts.end(), [&](auto& n) { return !m_ctx->Ui.GetText(n.id).empty(); })) return {};

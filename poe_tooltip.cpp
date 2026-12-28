@@ -92,4 +92,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.1.2","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.1.3","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")

@@ -20,14 +20,18 @@ static int finderTests() {
     // Sizes and places from the game's dump files.
     const float W = 3440, H = 1440;
     const Rect tile{2575.8f, 998.1f, 70.2f, 70.2f}, tooltip{2313.9f, 673.2f, 594, 324.9f};
-    CHECK(belongs(tooltip, tile, 2612, 1045, W, H));
-    CHECK(!belongs({2608.2f, 690.3f, 376.2f, 36.9f}, tile, 2612, 1045, W, H));      // a panel's hint, far from the item
-    CHECK(!belongs(tooltip, tile, 2400, 700, W, H) && !belongs({0, 0, W, H}, tile, 2612, 1045, W, H));
+    CHECK(belongs(tooltip, tile, W, H));
+    CHECK(!belongs({2608.2f, 690.3f, 376.2f, 36.9f}, tile, W, H));      // a panel's hint, far from the item
+    CHECK(!belongs({0, 0, W, H}, tile, W, H));
     std::vector<Node> nodes{node(1, {2553, 0, 887, 1440}), node(2, {2560, 797, 873, 351}), node(3, tile), node(4, {2575, 998, 32, 28}), node(5, {2646, 998, 70, 70})};
     for (size_t i = 1; i < nodes.size(); ++i) nodes[i].depth = 2;
     auto u = under(nodes, 2590, 1010, H);
     CHECK(u.size() == 2 && u[0].id == 4 && u[1].id == 3);
     CHECK(under(nodes, 2900, 900, H).empty());                                       // an empty cell belongs to the panel only
+    // A stash slot: frame, slot, holder, item and stack size on top of each other. Every one of them must be asked.
+    std::vector<Node> slot{node(1, {760.5f, 657, 88.2f, 88.2f}), node(2, {769.5f, 666, 70.2f, 70.2f}), node(3, {769.5f, 666, 70.2f, 70.2f}), node(4, {769.5f, 666, 70.2f, 70.2f}), node(5, {769.5f, 666, 38.7f, 27.9f}), node(6, {760, 650, 90, 90})};
+    for (auto& n : slot) n.depth = 15;
+    CHECK(under(slot, 788, 677, H).size() == 6);
     std::cout << "PASS - rules for tooltips\n";
     return 0;
 }
@@ -161,7 +165,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.1.2");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.1.3");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
