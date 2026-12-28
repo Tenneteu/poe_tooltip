@@ -79,8 +79,8 @@ struct Tooltip final : PluginSDK::Plugin {
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works while a bag, stash or shop is open.");
         ImGui::Checkbox("Hide overlays behind tooltips", &opt.hide);
+        ImGui::Checkbox("Show a blue frame around the tooltip", &opt.outline);
         ImGui::SeparatorText("Diagnostics");
-        ImGui::Checkbox("Draw a frame around the tooltip that was found", &opt.outline);
         ImGui::Checkbox("Write a dump file when the pointer rests on something", &opt.record);
         if (ImGui::Button("Write a dump file in 5 seconds")) watcher.dumpIn(5000);
         ImGui::TextWrapped("Dump files list the interface elements on screen with their texts, which can include chat. They stay in the plugin's dumps folder on this PC.");
@@ -92,4 +92,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.2.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.2.1","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")

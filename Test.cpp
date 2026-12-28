@@ -150,6 +150,8 @@ static int pluginTests() {
         CHECK(!p.watcher.running() && !p.mask.attached());
         draw(p); CHECK(inside() == 4);
         p.OnEnable(true); CHECK(!p.opt.outline && p.opt.record);
+        p.opt.outline = true; p.SaveSettings(); p.OnDisable();       // a chosen frame survives a restart or an update
+        p.opt = {}; p.OnEnable(true); CHECK(p.opt.outline && p.opt.hide);
         CHECK(until([&] { return inside() == 0; }));
         ImGui::DestroyContext(imgui);                   // the program closes first
         CHECK(!p.mask.attached());
@@ -171,7 +173,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.2.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.2.1");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
