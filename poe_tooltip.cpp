@@ -1,0 +1,93 @@
+// Tooltip: hides all overlays where the game shows a tooltip.
+//
+// Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
+#include "imgui/imgui.h"
+#include "plugin_sdk/PluginSDK.h"
+#include "src/Watcher.h"
+#pragma comment(lib, "user32.lib")
+
+namespace {
+using namespace tip;
+
+struct Options {
+    bool hide = true, guess = true, outline = true, record = true;
+    bool operator==(const Options&) const = default;
+};
+
+struct Tooltip final : PluginSDK::Plugin {
+    Options opt, saved;
+    Watcher watcher{ctx()};
+    Mask mask;
+    bool enabled = false;
+    int holes = 0;
+
+    const char* GetName() const override { return "poe_tooltip"; }
+    bool WantsOverlay() const override { return enabled; }
+    std::filesystem::path file() const { return DirectoryPath() / "config" / "settings.json"; }
+
+    void OnEnable(bool) override {
+        std::ifstream in(file(), std::ios::binary);
+        const auto j = json::parse(in, nullptr, false);
+        auto get = [&](const char* key, bool& v) { if (j.is_object() && j.contains(key) && j[key].is_boolean()) v = j[key].get<bool>(); };
+        get("hide", opt.hide); get("guess", opt.guess); get("outline", opt.outline); get("record", opt.record);
+        saved = opt;
+        if (!HostCompatible() || enabled) return;
+        apply();
+        watcher.start(DirectoryPath(), PluginSDK_GetInfo()->version);
+        enabled = true;
+    }
+    void OnDisable() override {
+        watcher.stop();
+        mask.detach();
+        enabled = false;
+        SaveSettings();
+    }
+    void SaveSettings() override {
+        if (opt == saved || DirectoryPath().empty()) return;
+        json j{{"hide", opt.hide}, {"guess", opt.guess}, {"outline", opt.outline}, {"record", opt.record}};
+        if (writeFile(file(), j.dump(2))) saved = opt;
+    }
+    void apply() { watcher.guess = opt.guess; watcher.record = opt.record; }
+
+    void DrawUI() override {
+        if (!enabled || !HostCompatible() || !ctx()->ImGuiContext) return;
+        auto* imgui = static_cast<ImGuiContext*>(ctx()->ImGuiContext);
+        ImGui::SetCurrentContext(imgui);
+        auto& g = ctx()->Game;
+        std::vector<Rect> cut;
+        if (g.IsInGame() && g.IsForeground() && !g.IsMenuVisible()) {
+            // The thread says which element it is. Where it is, and whether it is still there, is read every frame.
+            for (auto& f : watcher.found()) {
+                Rect r;
+                if (!ctx()->Ui.IsVisible(f.id) || !ctx()->Ui.ComputeScreenRect(f.id, r.x, r.y, r.w, r.h) || !(r.w > 0 && r.h > 0)) continue;
+                cut.push_back(r);
+                if (opt.outline)
+                    ImGui::GetForegroundDrawList()->AddRect({r.x - 3, r.y - 3}, {r.right() + 3, r.bottom() + 3},
+                        f.named ? IM_COL32(90, 220, 120, 255) : IM_COL32(250, 170, 50, 255), 0, 2);
+            }
+        }
+        holes = static_cast<int>(cut.size());
+        if (!opt.hide) cut.clear();
+        mask.set(imgui, std::move(cut));
+    }
+    void DrawSettings() override {
+        if (!HostCompatible() || !ctx()->ImGuiContext) return;
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
+        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays.");
+        ImGui::Checkbox("Hide overlays behind tooltips", &opt.hide);
+        ImGui::SeparatorText("Test version");
+        ImGui::Checkbox("Draw a frame around the tooltip that was found", &opt.outline);
+        ImGui::TextWrapped("Green: recognised by its name. Orange: guessed, because it appeared beside the resting pointer.");
+        ImGui::Checkbox("Also guess while a bag, stash or shop is open", &opt.guess);
+        ImGui::Checkbox("Write a dump file when the pointer rests on something", &opt.record);
+        if (ImGui::Button("Write a dump file in 5 seconds")) watcher.dumpIn(5000);
+        ImGui::TextWrapped("Dump files list the interface elements on screen with their texts, which can include chat. They stay in the plugin's dumps folder on this PC.");
+        ImGui::Text("Elements read: %d, dump files written: %d, read failures: %d", watcher.elements(), watcher.written(), watcher.faults());
+        apply();
+        if (opt != saved && !ImGui::IsAnyItemActive()) SaveSettings();
+    }
+};
+}
+extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
+extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.1.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")

@@ -1,0 +1,1 @@
+- `nlohmann`: JSON for Modern C++ 3.12.0, https://github.com/nlohmann/json, MIT.
