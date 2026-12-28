@@ -63,7 +63,7 @@ struct Tooltip final : PluginSDK::Plugin {
                 cut.push_back(r);
                 if (opt.outline)
                     ImGui::GetForegroundDrawList()->AddRect({r.x - 3, r.y - 3}, {r.right() + 3, r.bottom() + 3},
-                        f.named ? IM_COL32(90, 220, 120, 255) : IM_COL32(250, 170, 50, 255), 0, 2);
+                        f.named ? IM_COL32(90, 220, 120, 255) : f.linked ? IM_COL32(80, 170, 255, 255) : IM_COL32(250, 170, 50, 255), 0, 2);
             }
         }
         holes = static_cast<int>(cut.size());
@@ -77,8 +77,8 @@ struct Tooltip final : PluginSDK::Plugin {
         ImGui::Checkbox("Hide overlays behind tooltips", &opt.hide);
         ImGui::SeparatorText("Test version");
         ImGui::Checkbox("Draw a frame around the tooltip that was found", &opt.outline);
-        ImGui::TextWrapped("Green: recognised by its name. Orange: guessed, because it appeared beside the resting pointer.");
-        ImGui::Checkbox("Also guess while a bag, stash or shop is open", &opt.guess);
+        ImGui::TextWrapped("Blue: found through the hovered item. Green: recognised by its name. Orange: guessed, because it appeared beside the resting pointer.");
+        ImGui::Checkbox("Search for unnamed tooltips while a bag, stash or shop is open", &opt.guess);
         ImGui::Checkbox("Write a dump file when the pointer rests on something", &opt.record);
         if (ImGui::Button("Write a dump file in 5 seconds")) watcher.dumpIn(5000);
         ImGui::TextWrapped("Dump files list the interface elements on screen with their texts, which can include chat. They stay in the plugin's dumps folder on this PC.");
@@ -90,4 +90,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.1.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.1.1","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")

@@ -46,10 +46,11 @@ static int finderTests() {
 }
 
 namespace mock {
-std::atomic<int> menu{0}, tipOn{1}, crash{0};
-constexpr uintptr_t root = 0x1000, game = 0x2000, tipId = 0x3000, line = 0x4000, hidden = 0x5000;
+std::atomic<int> menu{0}, tipOn{1}, crash{0}, inTree{1}, between{0};
+constexpr uintptr_t root = 0x1000, game = 0x2000, tipId = 0x3000, line = 0x4000, hidden = 0x5000, tile = 0x60000, linkedTip = 0x70000, object = 0x80000;
 HostAbi host(void* imgui) {
     HostAbi h{};
+    static decltype(h.ui.compute_screen_rect) rect;
     h.size_bytes = sizeof(h); h.version = PLUGIN_SDK_VERSION; h.imgui_context = imgui;
     h.game.is_in_game = [] { return 1; };
     h.game.is_foreground = [] { return 1; };
@@ -59,9 +60,23 @@ HostAbi host(void* imgui) {
     h.ui.get_ui_root = [] { return root; };
     h.ui.get_game_ui_root = [] { return game; };
     h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a == tipId ? tipOn.load() : a != hidden; };
-    h.ui.enumerate_children = [](uintptr_t a, auto cb, void* u) { if (a == root) { cb(game, 0, u); cb(tipId, 1, u); cb(hidden, 2, u); } if (a == tipId) cb(line, 0, u); };
-    h.ui.compute_screen_rect = [](uintptr_t a, float* x, float* y, float* w, float* t) -> int32_t { if (a != tipId) return 0; *x = 200; *y = 200; *w = 300; *t = 150; return 1; };
-    h.compute_screen_rects = [](const uintptr_t* a, int32_t n, PsdkScreenRectAbi* o) -> int32_t { for (int i = 0; i < n; ++i) { o[i] = {}; if (a[i] == tipId) { o[i].x = 200; o[i].y = 200; o[i].w = 300; o[i].h = 150; o[i].ok = 1; } } return n; };
+    h.ui.enumerate_children = [](uintptr_t a, auto cb, void* u) { if (a == root) { cb(game, 0, u); if (inTree) cb(tipId, 1, u); cb(hidden, 2, u); cb(tile, 3, u); } if (a == tipId || a == linkedTip) cb(line, 0, u); };
+    h.ui.compute_screen_rect = [](uintptr_t a, float* x, float* y, float* w, float* t) -> int32_t { if (a == tile) { *x = 530; *y = 250; *w = *t = 40; return 1; } if (a != tipId && a != linkedTip) return 0; *x = 200; *y = 200; *w = 300; *t = 150; return 1; };
+    rect = h.ui.compute_screen_rect;
+    h.inventory.enumerate = [](PsdkInventoryVisitorFn cb, void* u) { InventoryAbi i{}; i.inventory_id = 1; i.grid_valid = 1; i.cell_size = 50; cb(&i, u); };
+    h.ui.read = [](uintptr_t, UiElementAbi* o) -> int32_t { *o = {}; o->valid = 1; return 1; };
+    // Every element holds its own address at 8. The tile points to its tooltip, directly or through another object.
+    h.memory.read = [](uintptr_t a, void* b, size_t n) -> int32_t {
+        const uintptr_t base = a >= 0x60000 ? a & ~uintptr_t(0xffff) : a & ~uintptr_t(0xfff);
+        if (base < root || base > object || a - base + n > 0x1000) return 0;
+        std::vector<uintptr_t> words(0x200);
+        if (base != object) words[1] = base;
+        if (base == tile) { words[0x3a8 / 8] = between ? object : linkedTip; words[0x20 / 8] = 0x123456789000; }
+        if (base == object) words[0x18 / 8] = linkedTip;
+        memcpy(b, reinterpret_cast<char*>(words.data()) + (a - base), n);
+        return 1;
+    };
+    h.compute_screen_rects = [](const uintptr_t* a, int32_t n, PsdkScreenRectAbi* o) -> int32_t { for (int i = 0; i < n; ++i) { o[i] = {}; o[i].ok = rect(a[i], &o[i].x, &o[i].y, &o[i].w, &o[i].h); } return n; };
     h.ui_get_control_name = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == tipId ? "ItemTooltip" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s); };
     h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == line ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     return h;
@@ -75,6 +90,7 @@ static int pluginTests() {
     auto& io = ImGui::GetIO();
     io.DisplaySize = {800, 600}; io.IniFilename = nullptr; io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     static HostAbi h = mock::host(imgui);
+    Watcher::pointer = [](HWND, POINT& p) { p = {550, 270}; return true; };        // rests on the tile
     // Another plugin's drawing in all three layers, over the tooltip (200,200 to 500,350) and beside it.
     auto draw = [&](Tooltip& p) {
         ImGui::NewFrame();
@@ -100,7 +116,7 @@ static int pluginTests() {
         std::filesystem::path file;
         for (auto& e : std::filesystem::directory_iterator(dir / "dumps")) file = e.path();
         { std::ifstream in(file, std::ios::binary); auto j = json::parse(in, nullptr, false);
-          CHECK(j.is_object() && j["elements"].size() == 4 && j["found"].size() == 1 && j["found"][0]["named"] == true && j["elements"][3]["text"] == "An Audience with the King"); }
+          CHECK(j.is_object() && j["elements"].size() == 5 && j["found"].size() == 1 && j["found"][0]["named"] == true && j["elements"][4]["text"] == "An Audience with the King"); }
         mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0;
         CHECK(until([&] { return inside() == 0; }));
         mock::tipOn = 0; draw(p); CHECK(inside() == 4 && beside() == 8); mock::tipOn = 1;       // gone in the same frame
@@ -108,6 +124,13 @@ static int pluginTests() {
         p.opt.hide = false; draw(p); CHECK(inside() == 4); p.opt.hide = true;
         mock::crash = 1; CHECK([&] { for (int i = 0; i < 300 && !p.watcher.faults(); ++i) Sleep(10); return p.watcher.faults() > 0; }()); mock::crash = 0;
         CHECK(until([&] { return inside() == 0; }));
+        // The tooltip is outside the tree, as in the game: found through the hovered tile.
+        mock::inTree = 0;
+        auto linked = [&] { auto f = p.watcher.found(); return inside() == 0 && f.size() == 1 && f[0].linked && f[0].id == mock::linkedTip; };
+        CHECK(until(linked) && beside() == 8);
+        mock::between = 1; mock::menu = 1; for (int i = 0; i < 20; ++i) { draw(p); Sleep(10); } CHECK(p.watcher.found().empty()); mock::menu = 0;
+        CHECK(until(linked));                                                       // through an object in between
+        mock::inTree = 1; CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].named; }));
         p.opt.outline = false;
         p.OnDisable();
         CHECK(!p.watcher.running() && !p.mask.attached());
@@ -125,7 +148,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.1.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.1.1");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

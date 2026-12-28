@@ -20,7 +20,8 @@ struct Node {
 struct Found {
     uintptr_t id = 0;
     Rect rect;
-    bool named = false;     // by its name, else guessed from how it behaves
+    bool named = false;     // by its name
+    bool linked = false;    // the hovered element points to it; neither: guessed from how it behaves
 };
 inline std::string lower(std::string s) {
     for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 32;
@@ -53,9 +54,9 @@ public:
             if (std::hypot(px - s.x, py - s.y) > 260 * k) s.panel = true;
             seen[n.id] = s;
             if (!tooltipSized(n, w, h)) continue;
-            if (lower(n.name).find("tooltip") != std::string::npos) { named.push_back({n.id, n.rect, true}); continue; }
+            if (lower(n.name).find("tooltip") != std::string::npos) { named.push_back({n.id, n.rect, true, false}); continue; }
             if (guess && !s.panel && !freshParentIsPanel(nodes, n, seen) && now - m_restAt >= 60 && n.rect.h >= 60 * k && !n.rect.contains(px, py) && distance(n.rect, px, py) < 160 * k)
-                guessed.push_back({n.id, n.rect, false});
+                guessed.push_back({n.id, n.rect, false, false});
         }
         m_seen = std::move(seen);
         m_first = false;
