@@ -17,68 +17,73 @@ static bool lit(float x, float y) {
 static Node node(uintptr_t id, Rect r, const char* name = "", int parent = -1) { Node n; n.id = id; n.rect = r; n.ok = true; n.name = name; n.parent = parent; return n; }
 
 static int finderTests() {
-    const float W = 2560, H = 1440;
-    Finder f;
-    std::vector<Node> base{node(1, {0, 0, W, H}), node(2, {1700, 100, 800, 1200}, "InventoryPanel")};
-    auto tipNode = node(3, {1500, 500, 500, 200});
-    CHECK(f.update(base, 2100, 750, W, H, 1000, true).empty());
-    auto with = base; with.push_back(tipNode);
-    CHECK(f.update(with, 2100, 750, W, H, 1030, true).empty());              // the pointer only just came to rest
-    auto r = f.update(with, 2100, 750, W, H, 1100, true);
-    CHECK(r.size() == 1 && r[0].id == 3 && !r[0].named);
-    CHECK(f.update(with, 2100, 750, W, H, 1140, false).empty());             // guessing is off
-    CHECK(f.update(with, 1700, 1100, W, H, 1300, true).empty());             // it stayed when the pointer left: a panel
-    CHECK(f.update(with, 2100, 750, W, H, 1500, true).empty());
-    CHECK(f.update(base, 2100, 750, W, H, 1600, true).empty());
-    CHECK(f.update(with, 2100, 750, W, H, 1700, true).size() == 1);          // closed and shown again
-    auto named = with; named.push_back(node(4, {900, 500, 500, 200}, "ItemTooltip")); named.push_back(node(5, {910, 510, 200, 50}, "tooltip_header"));
-    r = f.update(named, 2100, 750, W, H, 1800, true);
-    CHECK(r.size() == 1 && r[0].id == 4 && r[0].named);                      // a name wins, inner parts are dropped
-    f.reset();
-    CHECK(f.update(with, 2100, 750, W, H, 2000, true).empty() && f.update(with, 2100, 750, W, H, 2200, true).empty());   // already there at the start
-    f.reset(); f.update({base[0]}, 2100, 750, W, H, 3000, true);
-    auto panel = base; panel.push_back(node(6, {1750, 900, 700, 300}, "", 1));
-    f.update(panel, 2100, 750, W, H, 3040, true);
-    CHECK(f.update(panel, 2100, 750, W, H, 3200, true).empty());             // a bag that opens under the pointer
-    CHECK(f.update({node(1, {0, 0, W, H}, "TooltipLayer")}, 5, 5, W, H, 4000, true).empty());   // full screen: never
-    std::cout << "PASS - finding tooltips\n";
+    // Sizes and places from the game's dump files.
+    const float W = 3440, H = 1440;
+    const Rect tile{2575.8f, 998.1f, 70.2f, 70.2f}, tooltip{2313.9f, 673.2f, 594, 324.9f};
+    CHECK(belongs(tooltip, tile, 2612, 1045, W, H));
+    CHECK(!belongs({2608.2f, 690.3f, 376.2f, 36.9f}, tile, 2612, 1045, W, H));      // a panel's hint, far from the item
+    CHECK(!belongs(tooltip, tile, 2400, 700, W, H) && !belongs({0, 0, W, H}, tile, 2612, 1045, W, H));
+    std::vector<Node> nodes{node(1, {2553, 0, 887, 1440}), node(2, {2560, 797, 873, 351}), node(3, tile), node(4, {2575, 998, 32, 28}), node(5, {2646, 998, 70, 70})};
+    for (size_t i = 1; i < nodes.size(); ++i) nodes[i].depth = 2;
+    auto u = under(nodes, 2590, 1010, H);
+    CHECK(u.size() == 2 && u[0].id == 4 && u[1].id == 3);
+    CHECK(under(nodes, 2900, 900, H).empty());                                       // an empty cell belongs to the panel only
+    std::cout << "PASS - rules for tooltips\n";
     return 0;
 }
 
 namespace mock {
-std::atomic<int> menu{0}, tipOn{1}, crash{0}, inTree{1}, between{0};
-constexpr uintptr_t root = 0x1000, game = 0x2000, tipId = 0x3000, line = 0x4000, hidden = 0x5000, tile = 0x60000, linkedTip = 0x70000, object = 0x80000;
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1};
+constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
+constexpr uintptr_t tile = 0x200000, neighbour = tile + 0x800;      // items follow each other in memory
+constexpr uintptr_t tipId = 0x300000, stale = 0x310000, hint = 0x320000;
+int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
+    auto set = [&](float l, float o, float b, float e) { *x = l; *y = o; *w = b; *t = e; return 1; };
+    switch (a) {
+    case root: return set(0, 0, 800, 600);
+    case tile: return set(530, 250, 40, 40);
+    case neighbour: return set(570, 250, 40, 40);
+    case tipId: return set(200, 200, 300, 150);
+    case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
+    case hint: return set(600, 300, 150, 30);
+    }
+    return 0;
+}
 HostAbi host(void* imgui) {
     HostAbi h{};
-    static decltype(h.ui.compute_screen_rect) rect;
     h.size_bytes = sizeof(h); h.version = PLUGIN_SDK_VERSION; h.imgui_context = imgui;
     h.game.is_in_game = [] { return 1; };
     h.game.is_foreground = [] { return 1; };
     h.game.is_menu_visible = [] { return menu.load(); };
     h.game.get_game_window = [] { return reinterpret_cast<decltype(h.game.get_game_window())>(GetDesktopWindow()); };
     h.game.get_screen_size = [](auto* w, auto* t) { *w = 800; *t = 600; };
+    h.inventory.enumerate = [](PsdkInventoryVisitorFn cb, void* u) { InventoryAbi i{}; i.inventory_id = 1; i.grid_valid = grid; i.cell_size = 50; cb(&i, u); };
     h.ui.get_ui_root = [] { return root; };
     h.ui.get_game_ui_root = [] { return game; };
-    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a == tipId ? tipOn.load() : a != hidden; };
-    h.ui.enumerate_children = [](uintptr_t a, auto cb, void* u) { if (a == root) { cb(game, 0, u); if (inTree) cb(tipId, 1, u); cb(hidden, 2, u); cb(tile, 3, u); } if (a == tipId || a == linkedTip) cb(line, 0, u); };
-    h.ui.compute_screen_rect = [](uintptr_t a, float* x, float* y, float* w, float* t) -> int32_t { if (a == tile) { *x = 530; *y = 250; *w = *t = 40; return 1; } if (a != tipId && a != linkedTip) return 0; *x = 200; *y = 200; *w = 300; *t = 150; return 1; };
-    rect = h.ui.compute_screen_rect;
-    h.inventory.enumerate = [](PsdkInventoryVisitorFn cb, void* u) { InventoryAbi i{}; i.inventory_id = 1; i.grid_valid = 1; i.cell_size = 50; cb(&i, u); };
+    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a != hidden; };
+    h.ui.enumerate_children = [](uintptr_t a, auto cb, void* u) {
+        if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); }
+        if (a == tipId) cb(line, 0, u);
+        if (a == stale || a == hint) cb(line2, 0, u);
+    };
+    h.ui.compute_screen_rect = rect;
+    h.compute_screen_rects = [](const uintptr_t* a, int32_t n, PsdkScreenRectAbi* o) -> int32_t {
+        for (int i = 0; i < n; ++i) { o[i] = {}; o[i].ok = rect(a[i] == line ? tipId : a[i], &o[i].x, &o[i].y, &o[i].w, &o[i].h); }
+        return n;
+    };
+    h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
+    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.ui.read = [](uintptr_t, UiElementAbi* o) -> int32_t { *o = {}; o->valid = 1; return 1; };
-    // Every element holds its own address at 8. The tile points to its tooltip, directly or through another object.
     h.memory.read = [](uintptr_t a, void* b, size_t n) -> int32_t {
-        const uintptr_t base = a >= 0x60000 ? a & ~uintptr_t(0xffff) : a & ~uintptr_t(0xfff);
-        if (base < root || base > object || a - base + n > 0x1000) return 0;
+        const uintptr_t base = a & ~uintptr_t(0xffff);
+        if (base < root || base > hint || a - base + n > 0x1000) return 0;
         std::vector<uintptr_t> words(0x200);
-        if (base != object) words[1] = base;
-        if (base == tile) { words[0x3a8 / 8] = between ? object : linkedTip; words[0x20 / 8] = 0x123456789000; }
-        if (base == object) words[0x18 / 8] = linkedTip;
+        words[1] = base;
+        if (base == tile) { words[0x100 + 1] = neighbour; words[offset / 8] = tipId; words[0x100 + offset / 8] = stale; }
+        if (base == root) words[1512 / 8] = hint;
         memcpy(b, reinterpret_cast<char*>(words.data()) + (a - base), n);
         return 1;
     };
-    h.compute_screen_rects = [](const uintptr_t* a, int32_t n, PsdkScreenRectAbi* o) -> int32_t { for (int i = 0; i < n; ++i) { o[i] = {}; o[i].ok = rect(a[i], &o[i].x, &o[i].y, &o[i].w, &o[i].h); } return n; };
-    h.ui_get_control_name = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == tipId ? "ItemTooltip" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s); };
-    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == line ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     return h;
 }
 }
@@ -90,7 +95,7 @@ static int pluginTests() {
     auto& io = ImGui::GetIO();
     io.DisplaySize = {800, 600}; io.IniFilename = nullptr; io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     static HostAbi h = mock::host(imgui);
-    Watcher::pointer = [](HWND, POINT& p) { p = {550, 270}; return true; };        // rests on the tile
+    Watcher::pointer = [](HWND, POINT& p) { p = {mock::pointerX, 270}; return true; };
     // Another plugin's drawing in all three layers, over the tooltip (200,200 to 500,350) and beside it.
     auto draw = [&](Tooltip& p) {
         ImGui::NewFrame();
@@ -116,21 +121,20 @@ static int pluginTests() {
         std::filesystem::path file;
         for (auto& e : std::filesystem::directory_iterator(dir / "dumps")) file = e.path();
         { std::ifstream in(file, std::ios::binary); auto j = json::parse(in, nullptr, false);
-          CHECK(j.is_object() && j["elements"].size() == 5 && j["found"].size() == 1 && j["found"][0]["named"] == true && j["elements"][4]["text"] == "An Audience with the King"); }
+          CHECK(j.is_object() && j["elements"].size() == 4 && j["found"].size() == 1 && j["under"].size() == 1 && j["under"][0]["parts"][1]["text"] == "An Audience with the King"); }
+        auto only = [&](uintptr_t id) { auto f = p.watcher.found(); return f.size() == 1 && f[0].id == id; };
+        CHECK(only(mock::tipId));                                    // not the neighbour's old one as well
         mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0;
         CHECK(until([&] { return inside() == 0; }));
-        mock::tipOn = 0; draw(p); CHECK(inside() == 4 && beside() == 8); mock::tipOn = 1;       // gone in the same frame
+        mock::pointerX = 700; draw(p); CHECK(inside() == 4 && beside() == 8);              // gone in the same frame
+        for (int i = 0; i < 60; ++i) { draw(p); Sleep(10); CHECK(inside() == 4 && p.holes == 0); }  // empty space: nothing, however long
+        mock::pointerX = 590; CHECK(until([&] { return only(mock::stale); }));             // now the neighbour is hovered
+        mock::pointerX = 550; CHECK(until([&] { return only(mock::tipId) && inside() == 0; }));
+        mock::grid = 0; CHECK(until([&] { return inside() == 4; })); mock::grid = 1;
         CHECK(until([&] { return inside() == 0; }));
         p.opt.hide = false; draw(p); CHECK(inside() == 4); p.opt.hide = true;
         mock::crash = 1; CHECK([&] { for (int i = 0; i < 300 && !p.watcher.faults(); ++i) Sleep(10); return p.watcher.faults() > 0; }()); mock::crash = 0;
         CHECK(until([&] { return inside() == 0; }));
-        // The tooltip is outside the tree, as in the game: found through the hovered tile.
-        mock::inTree = 0;
-        auto linked = [&] { auto f = p.watcher.found(); return inside() == 0 && f.size() == 1 && f[0].linked && f[0].id == mock::linkedTip; };
-        CHECK(until(linked) && beside() == 8);
-        mock::between = 1; mock::menu = 1; for (int i = 0; i < 20; ++i) { draw(p); Sleep(10); } CHECK(p.watcher.found().empty()); mock::menu = 0;
-        CHECK(until(linked));                                                       // through an object in between
-        mock::inTree = 1; CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].named; }));
         p.opt.outline = false;
         p.OnDisable();
         CHECK(!p.watcher.running() && !p.mask.attached());
@@ -140,6 +144,15 @@ static int pluginTests() {
         ImGui::DestroyContext(imgui);                   // the program closes first
         CHECK(!p.mask.attached());
     }
+    {   // A patch moved the place: found again by searching the hovered item.
+        mock::offset = 1448;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        draw(p); for (int i = 0; i < 300 && inside(); ++i) { Sleep(10); draw(p); }
+        CHECK(inside() == 0 && p.watcher.found()[0].id == mock::tipId);
+        p.OnDisable(); ImGui::DestroyContext(c); mock::offset = 1432;
+    }
     Tooltip old; HostAbi oldHost = h; oldHost.size_bytes = 16;
     PluginSDK_AttachHost(&old, &oldHost, ""); old.OnEnable(true); old.DrawUI(); old.DrawSettings(); old.OnDisable();
     CHECK(!old.watcher.running());
@@ -148,7 +161,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.1.1");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.1.2");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

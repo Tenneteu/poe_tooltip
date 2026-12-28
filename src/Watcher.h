@@ -3,7 +3,7 @@
 // Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
 #pragma once
 #include "plugin_sdk/PluginSDK.h"
-#include "Links.h"
+#include "Finder.h"
 #include "third_party/nlohmann/json.hpp"
 #include <atomic>
 #include <condition_variable>
@@ -25,7 +25,7 @@ inline bool writeFile(const std::filesystem::path& file, const std::string& text
 }
 class Watcher {
 public:
-    std::atomic<bool> guess{true}, record{true};
+    std::atomic<bool> record{true};
     static inline bool (*pointer)(HWND, POINT&) = [](HWND window, POINT& p) { return GetCursorPos(&p) && ScreenToClient(window, &p); };
     explicit Watcher(const PluginSDK::Context* ctx) : m_ctx(ctx) {}
     ~Watcher() { stop(); }
@@ -62,25 +62,22 @@ private:
     std::filesystem::path m_dir;
     std::string m_version;
     // Watcher thread only.
-    Finder m_finder;
     std::unordered_map<uintptr_t, std::string> m_names;
-    uint64_t m_area = 0, m_gridAt = 0, m_stillAt = 0, m_lastDump = 0;
+    std::vector<Node> m_nodes;                  // the interface tree, read a few times a second
+    Links m_links;
+    uintptr_t m_accepted = 0;                   // the last tooltip that turned out to hold text
+    bool m_worked = false;                      // the known place gave a tooltip in this session
+    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0;
     bool m_gridOpen = false, m_dumpedHere = false;
     POINT m_still{};
-    Links m_links;
-    std::vector<Found> m_linked;
-    Rect m_tile;                        // the hovered element that m_linked belongs to
-    int m_tries = 0;
-    uint64_t m_triedAt = 0;
-    json m_lastSearch;
     static constexpr int kPerSession = 60, kKept = 60;
 
     void loop() {
         for (;;) {
             const bool ok = guarded(this);
-            if (!ok) { ++m_faults; publish({}); m_names.clear(); m_finder.reset(); forget(); }
+            if (!ok) { ++m_faults; publish({}); m_names.clear(); forget(); }
             std::unique_lock lock(m_mutex);
-            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen ? 40 : 90), [&] { return m_stop; })) return;
+            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen ? 25 : 90), [&] { return m_stop; })) return;
         }
     }
     // The host guards only its own calls into the plugin, not this thread.
@@ -97,88 +94,63 @@ private:
         const auto screen = g.GetScreenSize();
         POINT p{};
         if (!g.IsInGame() || !g.IsForeground() || g.IsMenuVisible() || screen.Height <= 0 || screen.Width <= 0 ||
-            !window || !pointer(window, p)) { publish({}); m_finder.reset(); forget(); m_gridOpen = false; return; }
+            !window || !pointer(window, p)) { publish({}); forget(); m_gridOpen = false; return; }
         const auto now = GetTickCount64();
         const auto area = static_cast<uint64_t>(g.GetAreaChangeCounter());
-        if (area != m_area) { m_area = area; m_names.clear(); m_finder.reset(); forget(); }
+        if (area != m_area) { m_area = area; m_names.clear(); forget(); }
         if (now - m_gridAt > 300) {
             // Is a bag, stash or shop on screen? The answer to the scan is taken on the next round.
             m_gridAt = now; m_gridOpen = false;
             for (auto& i : m_ctx->Inventory.GetAll()) m_gridOpen |= i.Grid.Valid && i.Grid.CellSize > 0;
             m_ctx->Inventory.Scan(-1);
         }
-        const auto nodes = walk(3, 1500);
-        m_elements = static_cast<int>(nodes.size());
-        auto found = m_finder.update(nodes, static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(screen.Width), static_cast<float>(screen.Height), now, guess && m_gridOpen);
         const float px = static_cast<float>(p.x), py = static_cast<float>(p.y), w = static_cast<float>(screen.Width), h = static_cast<float>(screen.Height);
-        if (std::none_of(found.begin(), found.end(), [](auto& f) { return f.named; })) {
-            const bool searching = guess && m_gridOpen;
-            if (!searching || (m_tile.w > 0 && !m_tile.contains(px, py))) forget();
-            const bool had = !m_linked.empty();
-            std::erase_if(m_linked, [&](auto& f) { return !m_ctx->Ui.IsVisible(f.id); });
-            if (had && m_linked.empty()) m_tries = 0;
-            if (searching && m_linked.empty() && now - m_stillAt >= 60 && now - m_triedAt >= 120 && m_tries < 8) { m_triedAt = now; follow(px, py, w, h, ++m_tries == 4 || m_tries == 8); }
-            if (!m_linked.empty()) found = m_linked;
-        }
+        std::vector<Found> found;
+        if (m_gridOpen) {
+            if (now - m_nodesAt > 200) { m_nodes = walk(24, 6000); m_nodesAt = GetTickCount64(); m_elements = static_cast<int>(m_nodes.size()); }
+            found = follow(px, py, w, h, now);
+        } else forget();
         publish(found);
 
-        if (std::abs(p.x - m_still.x) > 6 || std::abs(p.y - m_still.y) > 6) { m_still = p; m_stillAt = now; m_dumpedHere = false; if (m_linked.empty()) m_tries = 0; }
+        if (std::abs(p.x - m_still.x) > 6 || std::abs(p.y - m_still.y) > 6) { m_still = p; m_stillAt = now; m_dumpedHere = false; }
         const uint64_t asked = m_dumpAt;
         const bool byButton = asked && now >= asked;
-        const bool resting = record && (m_gridOpen || !found.empty()) && !m_dumpedHere && now - m_stillAt >= 1100 && now - m_lastDump >= 1500 && m_written < kPerSession;
+        const bool resting = record && m_gridOpen && !m_dumpedHere && now - m_stillAt >= 1100 && now - m_lastDump >= 1500 && m_written < kPerSession;
         if (!byButton && !resting) return;
         if (byButton) m_dumpAt = 0;
         m_dumpedHere = true; m_lastDump = now;
         dump(byButton ? "button" : "resting pointer", p, static_cast<float>(screen.Width), static_cast<float>(screen.Height), found);
     }
-    void forget() { m_linked.clear(); m_tile = {}; m_tries = 0; }
-    // Searches the memory of the elements under the pointer for a tooltip that belongs to them.
-    void follow(float px, float py, float w, float h, bool deep) {
-        const ReadMemory read = [&](uintptr_t a, void* b, size_t n) { return m_ctx->Memory.Read(a, b, n); };
-        const auto nodes = walk(24, 6000);
-        m_links.learn(nodes, read);
-        std::unordered_set<uintptr_t> known;
-        std::vector<const Node*> under, others;
-        const float k = h / 1440;
-        for (auto& n : nodes) {
-            known.insert(n.id);
-            if (n.ok && n.rect.contains(px, py) && n.rect.w <= 300 * k && n.rect.h <= 500 * k) under.push_back(&n);
-            if (n.depth == 0 || (!n.ok && std::hypot(n.rect.x - px, n.rect.y - py) < 4)) others.push_back(&n);   // the roots, and what follows the pointer
+    void forget() { m_nodes.clear(); m_nodesAt = 0; m_accepted = 0; }
+    bool readMemory(uintptr_t a, void* b, size_t n) const { return m_ctx->Memory.Read(a, b, n); }
+    // The tooltip of the element under the pointer. Where it is known, only that one place is read.
+    std::vector<Found> follow(float px, float py, float w, float h, uint64_t now) {
+        const ReadMemory read = [this](uintptr_t a, void* b, size_t n) { return readMemory(a, b, n); };
+        m_links.learn(m_nodes, read);
+        const auto candidates = under(m_nodes, px, py, h);
+        for (auto& n : candidates)
+            if (auto f = check(n, m_links.at(n.id, m_links.tooltip, read), px, py, w, h); f.id) { m_worked = true; return {f}; }
+        // After a game patch the place can differ. Then it is searched once, inside the hovered item only.
+        if (m_worked || now - m_stillAt < 300) return {};
+        for (auto& n : candidates) if (n.rect.w >= 45 * h / 1440 && n.rect.h >= 45 * h / 1440)
+            for (int offset = 0; offset < Links::kSize; offset += 8)
+                if (auto f = check(n, m_links.at(n.id, offset, read), px, py, w, h); f.id && framed(f.id)) { m_links.tooltip = offset; return {f}; }
+        return {};
+    }
+    Found check(const Node& owner, uintptr_t id, float px, float py, float w, float h) {
+        Rect r;
+        if (!id || !m_ctx->Ui.IsVisible(id) || !m_ctx->Ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h) || !belongs(r, owner.rect, px, py, w, h)) return {};
+        if (id != m_accepted) {
+            const auto parts = subtree({id}, 8, 400);
+            if (std::none_of(parts.begin(), parts.end(), [&](auto& n) { return !m_ctx->Ui.GetText(n.id).empty(); })) return {};
+            m_accepted = id;
         }
-        std::stable_sort(under.begin(), under.end(), [](auto* a, auto* b) { return a->rect.w * a->rect.h < b->rect.w * b->rect.h; });
-        if (under.size() > 4) under.resize(4);
-        m_tile = {px - 4, py - 4, 8, 8};
-        for (auto* n : under) if (n->rect.w >= 45 * k && n->rect.h >= 45 * k) { m_tile = n->rect; break; }     // the item, not its stack size
-        const auto own = under.size();
-        under.insert(under.end(), others.begin(), others.begin() + std::min<size_t>(others.size(), 6));
-        m_lastSearch = {{"self_offset", m_links.selfOffset}, {"deep", deep}, {"try", m_tries}, {"searched", json::array()}, {"links", json::array()}};
-        std::vector<Found> best;
-        for (size_t i = 0; i < under.size(); ++i) {
-            const auto* from = under[i];
-            const auto links = m_links.search(from->id, known, read, deep && i < own);
-            m_lastSearch["searched"].push_back({{"id", hex(from->id)}, {"rect", box(from->rect)}, {"links", links.size()}});
-            for (auto& l : links) {
-                const auto part = subtree({l.id}, 8, 400);
-                json parts = json::array();
-                bool text = false;
-                for (auto& n : part) {
-                    const auto t = m_ctx->Ui.GetText(n.id);
-                    text |= !t.empty();
-                    if (parts.size() < 25) parts.push_back({{"depth", n.depth}, {"rect", box(n.rect)}, {"ok", n.ok}, {"name", n.name}, {"text", t.substr(0, 60)}});
-                }
-                const auto e = m_ctx->Ui.Read(l.id);
-                if (m_lastSearch["links"].size() < 80)
-                    m_lastSearch["links"].push_back({{"from", hex(l.from)}, {"offset", l.offset}, {"second", l.second}, {"id", hex(l.id)}, {"visible", m_ctx->Ui.IsVisible(l.id)},
-                        {"parent", hex(e.ParentAddress)}, {"children", e.ChildCount}, {"flags", e.Flags}, {"parts", parts}});
-                if (!text) continue;
-                for (auto& n : part)
-                    if (tooltipSized(n, w, h) && !n.rect.contains(px, py) && distance(n.rect, px, py) < 260 * k) { best.push_back({n.id, n.rect, false, true}); break; }
-            }
-            if (!best.empty()) break;       // the innermost element knows best
-        }
-        std::stable_sort(best.begin(), best.end(), [](auto& a, auto& b) { return a.rect.w * a.rect.h > b.rect.w * b.rect.h; });
-        for (auto& f : best) if (std::none_of(m_linked.begin(), m_linked.end(), [&](auto& o) { return o.rect.covers(f.rect); })) m_linked.push_back(f);
-        if (m_linked.size() > 4) m_linked.resize(4);
+        return {id, owner.id, r, owner.rect};
+    }
+    // Item tooltips hold one box of their own size. Only asked while searching for the place.
+    bool framed(uintptr_t id) {
+        const auto parts = subtree({id}, 1, 10);
+        return parts.size() >= 2 && parts[0].rect.covers(parts[1].rect) && parts[1].rect.covers(parts[0].rect);
     }
     // The visible elements below the roots, the topmost parent included.
     std::vector<Node> walk(int maxDepth, size_t limit) {
@@ -223,18 +195,16 @@ private:
         json j{{"plugin", "poe_tooltip"}, {"version", m_version}, {"reason", reason}, {"screen", {w, h}}, {"pointer", {p.x, p.y}},
                {"grid_open", m_gridOpen}, {"read_failures", m_faults.load()}, {"game_root", hex(ui.GetGameUiRoot())}, {"ui_root", hex(ui.GetUiRoot())}};
         j["found"] = json::array();
-        for (auto& f : found) j["found"].push_back({{"id", hex(f.id)}, {"named", f.named}, {"linked", f.linked}, {"rect", box(f.rect)}});
-        j["search"] = m_lastSearch;
-        // Hidden elements near the top, in case the tooltip is wrongly taken for a hidden one.
-        auto& hidden = j["hidden"] = json::array();
-        for (auto& n : nodes) if (n.depth <= 1) {
-            const auto children = ui.GetChildren(n.id);
-            for (size_t c = 0; c < children.size() && hidden.size() < 600; ++c) {
-                if (ui.IsVisible(children[c])) continue;
-                Rect r;
-                if (!ui.ComputeScreenRect(children[c], r.x, r.y, r.w, r.h)) continue;
-                hidden.push_back({{"parent", hex(n.id)}, {"index", c}, {"id", hex(children[c])}, {"rect", box(r)}, {"name", ui.GetControlName(children[c])}, {"flags", ui.Read(children[c]).Flags}});
-            }
+        for (auto& f : found) j["found"].push_back({{"id", hex(f.id)}, {"owner", hex(f.owner)}, {"rect", box(f.rect)}, {"area", box(f.area)}});
+        j["offsets"] = {{"self", m_links.self}, {"tooltip", m_links.tooltip}, {"worked", m_worked}};
+        // What lies under the pointer, and what each of these elements refers to at the known place.
+        const ReadMemory read = [this](uintptr_t a, void* b, size_t n) { return readMemory(a, b, n); };
+        j["under"] = json::array();
+        for (auto& n : under(nodes, static_cast<float>(p.x), static_cast<float>(p.y), h)) {
+            const auto id = m_links.at(n.id, m_links.tooltip, read);
+            json parts = json::array();
+            if (id) for (auto& part : subtree({id}, 8, 40)) parts.push_back({{"depth", part.depth}, {"rect", box(part.rect)}, {"text", ui.GetText(part.id).substr(0, 60)}});
+            j["under"].push_back({{"id", hex(n.id)}, {"rect", box(n.rect)}, {"name", n.name}, {"tooltip", hex(id)}, {"visible", id && ui.IsVisible(id)}, {"parts", parts}});
         }
         auto& list = j["elements"] = json::array();
         for (auto& n : nodes) {
