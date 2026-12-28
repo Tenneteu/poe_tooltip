@@ -10,7 +10,7 @@ namespace {
 using namespace tip;
 
 struct Options {
-    bool hide = true, outline = true, record = true;
+    bool hide = true, outline = false, record = false;
     bool operator==(const Options&) const = default;
 };
 
@@ -29,7 +29,7 @@ struct Tooltip final : PluginSDK::Plugin {
         std::ifstream in(file(), std::ios::binary);
         const auto j = json::parse(in, nullptr, false);
         auto get = [&](const char* key, bool& v) { if (j.is_object() && j.contains(key) && j[key].is_boolean()) v = j[key].get<bool>(); };
-        get("hide", opt.hide); get("outline", opt.outline); get("record", opt.record);
+        get("hide", opt.hide); get("show_frame", opt.outline); get("write_dumps", opt.record);   // the test versions saved both as "outline" and "record", switched on
         saved = opt;
         if (!HostCompatible() || enabled) return;
         apply();
@@ -44,7 +44,7 @@ struct Tooltip final : PluginSDK::Plugin {
     }
     void SaveSettings() override {
         if (opt == saved || DirectoryPath().empty()) return;
-        json j{{"hide", opt.hide}, {"outline", opt.outline}, {"record", opt.record}};
+        json j{{"hide", opt.hide}, {"show_frame", opt.outline}, {"write_dumps", opt.record}};
         if (writeFile(file(), j.dump(2))) saved = opt;
     }
     void apply() { watcher.record = opt.record; }
@@ -79,7 +79,7 @@ struct Tooltip final : PluginSDK::Plugin {
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works while a bag, stash or shop is open.");
         ImGui::Checkbox("Hide overlays behind tooltips", &opt.hide);
-        ImGui::SeparatorText("Test version");
+        ImGui::SeparatorText("Diagnostics");
         ImGui::Checkbox("Draw a frame around the tooltip that was found", &opt.outline);
         ImGui::Checkbox("Write a dump file when the pointer rests on something", &opt.record);
         if (ImGui::Button("Write a dump file in 5 seconds")) watcher.dumpIn(5000);
@@ -92,4 +92,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.1.3","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.2.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")

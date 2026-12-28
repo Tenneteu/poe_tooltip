@@ -25,7 +25,7 @@ inline bool writeFile(const std::filesystem::path& file, const std::string& text
 }
 class Watcher {
 public:
-    std::atomic<bool> record{true};
+    std::atomic<bool> record{false};
     static inline bool (*pointer)(HWND, POINT&) = [](HWND window, POINT& p) { return GetCursorPos(&p) && ScreenToClient(window, &p); };
     explicit Watcher(const PluginSDK::Context* ctx) : m_ctx(ctx) {}
     ~Watcher() { stop(); }

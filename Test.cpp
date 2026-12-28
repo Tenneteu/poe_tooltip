@@ -118,7 +118,13 @@ static int pluginTests() {
     {
         Tooltip p;
         PluginSDK_AttachHost(&p, &h, reinterpret_cast<const char*>(dir.u8string().c_str()));
+        // Settings of a test version: its frame and dump files do not stay switched on.
+        CHECK(writeFile(p.file(), R"({"hide": true, "outline": true, "record": true})"));
         p.OnEnable(true);
+        CHECK(p.opt.hide && !p.opt.outline && !p.opt.record && !p.watcher.record);
+        for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); }
+        CHECK(inside() == 0 && beside() == 8 && !lit(300, 197.5f));
+        p.opt.outline = p.opt.record = true; p.apply();
         auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { draw(p); Sleep(10); } return done(); };
         CHECK(until([&] { return inside() == 0; }) && beside() == 8 && lit(300, 197.5f));   // hidden inside, kept beside, framed
         CHECK(until([&] { return p.watcher.written() > 0; }));
@@ -143,7 +149,7 @@ static int pluginTests() {
         p.OnDisable();
         CHECK(!p.watcher.running() && !p.mask.attached());
         draw(p); CHECK(inside() == 4);
-        p.OnEnable(true); CHECK(!p.opt.outline);
+        p.OnEnable(true); CHECK(!p.opt.outline && p.opt.record);
         CHECK(until([&] { return inside() == 0; }));
         ImGui::DestroyContext(imgui);                   // the program closes first
         CHECK(!p.mask.attached());
@@ -165,7 +171,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.1.3");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.2.0");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
