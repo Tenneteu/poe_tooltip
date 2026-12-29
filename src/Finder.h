@@ -33,10 +33,10 @@ inline bool tooltipSized(const Rect& r, float screenW, float screenH) {
            r.x < screenW && r.y < screenH && r.right() > 0 && r.bottom() > 0;
 }
 // At its element. A tall one can cover the pointer when there is no room beside the item.
-inline bool belongs(const Rect& tooltip, const Rect& area, float screenW, float screenH) {
+inline bool belongs(const Rect& tooltip, const Rect& area, float screenW, float screenH, float reach = 80) {
     if (!tooltipSized(tooltip, screenW, screenH)) return false;
     const float dx = std::max({tooltip.x - area.right(), 0.f, area.x - tooltip.right()}), dy = std::max({tooltip.y - area.bottom(), 0.f, area.y - tooltip.bottom()});
-    return std::hypot(dx, dy) < 80 * screenH / 1440;
+    return std::hypot(dx, dy) < reach * screenH / 1440;
 }
 // What an item or a button can be, smallest first. Panels and the whole screen are left out: they hold unrelated hints.
 inline std::vector<Node> under(const std::vector<Node>& nodes, float px, float py, float screenH) {
@@ -46,6 +46,26 @@ inline std::vector<Node> under(const std::vector<Node>& nodes, float px, float p
     std::stable_sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.rect.w * a.rect.h < b.rect.w * b.rect.h; });
     if (out.size() > 16) out.resize(16);     // a stash slot is several elements of the same size, and only one is the item
     return out;
+}
+
+// The maps under the pointer on the Atlas, nearest first. A map without a usable size counts as a small square.
+inline std::vector<Node> mapsAt(const std::vector<Node>& maps, float px, float py, float screenH) {
+    const float k = screenH / 1440;
+    std::vector<Node> out;
+    for (auto n : maps) {
+        if (!std::isfinite(n.rect.x + n.rect.y + n.rect.w + n.rect.h) || n.rect.w > 500 * k || n.rect.h > 500 * k) continue;
+        if (n.rect.w < 20 * k || n.rect.h < 20 * k) n.rect = {n.rect.x + n.rect.w / 2 - 30 * k, n.rect.y + n.rect.h / 2 - 30 * k, 60 * k, 60 * k};
+        if (n.rect.contains(px, py)) out.push_back(n);
+    }
+    auto away = [&](const Node& n) { return std::hypot(n.rect.x + n.rect.w / 2 - px, n.rect.y + n.rect.h / 2 - py); };
+    std::stable_sort(out.begin(), out.end(), [&](auto& a, auto& b) { return away(a) < away(b); });
+    if (out.size() > 4) out.resize(4);
+    return out;
+}
+// The game may write a name in other capitals than its tooltip.
+inline bool mentions(std::string text, std::string name) {
+    for (auto* s : {&text, &name}) for (char& c : *s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return !name.empty() && text.find(name) != std::string::npos;
 }
 
 using ReadMemory = std::function<bool(uintptr_t, void*, size_t)>;

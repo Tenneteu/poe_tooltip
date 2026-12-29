@@ -64,11 +64,13 @@ private:
     // Watcher thread only.
     std::unordered_map<uintptr_t, std::string> m_names;
     std::vector<Node> m_nodes;                  // the interface tree, read a few times a second
-    Links m_links;
+    Links m_links, m_mapLinks;                  // for items, and for maps on the Atlas
+    std::vector<Node> m_maps;                   // the maps on the Atlas
+    std::vector<Rect> m_grids;                  // bags, stash and shops on screen
     uintptr_t m_accepted = 0;                   // the last tooltip that turned out to hold text
-    bool m_worked = false;                      // the known place gave a tooltip in this session
-    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0;
-    bool m_gridOpen = false, m_dumpedHere = false;
+    bool m_worked = false, m_mapWorked = false; // the known place gave a tooltip in this session
+    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0, m_atlasAt = 0, m_mapsAt = 0, m_mapSearchAt = 0;
+    bool m_gridOpen = false, m_atlasOpen = false, m_dumpedHere = false;
     POINT m_still{};
     static constexpr int kPerSession = 60, kKept = 60;
 
@@ -77,7 +79,7 @@ private:
             const bool ok = guarded(this);
             if (!ok) { ++m_faults; publish({}); m_names.clear(); forget(); }
             std::unique_lock lock(m_mutex);
-            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen ? 25 : 90), [&] { return m_stop; })) return;
+            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen ? 25 : 90), [&] { return m_stop; })) return;
         }
     }
     // The host guards only its own calls into the plugin, not this thread.
@@ -94,28 +96,34 @@ private:
         const auto screen = g.GetScreenSize();
         POINT p{};
         if (!g.IsInGame() || !g.IsForeground() || g.IsMenuVisible() || screen.Height <= 0 || screen.Width <= 0 ||
-            !window || !pointer(window, p)) { publish({}); forget(); m_gridOpen = false; return; }
+            !window || !pointer(window, p)) { publish({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
         const auto now = GetTickCount64();
         const auto area = static_cast<uint64_t>(g.GetAreaChangeCounter());
         if (area != m_area) { m_area = area; m_names.clear(); forget(); }
         if (now - m_gridAt > 300) {
             // Is a bag, stash or shop on screen? The answer to the scan is taken on the next round.
-            m_gridAt = now; m_gridOpen = false;
-            for (auto& i : m_ctx->Inventory.GetAll()) m_gridOpen |= i.Grid.Valid && i.Grid.CellSize > 0;
+            m_gridAt = now; m_grids.clear();
+            for (auto& i : m_ctx->Inventory.GetAll()) if (i.Grid.Valid && i.Grid.CellSize > 0)
+                m_grids.push_back({i.Grid.GridScreenX, i.Grid.GridScreenY, i.Grid.CellSize * i.TotalBoxesX, i.Grid.CellSize * i.TotalBoxesY});
+            m_gridOpen = !m_grids.empty();
             m_ctx->Inventory.Scan(-1);
         }
         const float px = static_cast<float>(p.x), py = static_cast<float>(p.y), w = static_cast<float>(screen.Width), h = static_cast<float>(screen.Height);
+        if (now - m_atlasAt > 200) { m_atlasAt = now; m_atlasOpen = shown(m_ctx->Atlas.GetPanel()); if (!m_atlasOpen) m_maps.clear(); }
         std::vector<Found> found;
         if (m_gridOpen) {
             if (now - m_nodesAt > 200) { m_nodes = walk(24, 6000); m_nodesAt = GetTickCount64(); m_elements = static_cast<int>(m_nodes.size()); }
             found = follow(px, py, w, h, now);
         } else forget();
+        // A map can lie behind an open bag. There only the bag's items count.
+        const bool overGrid = std::any_of(m_grids.begin(), m_grids.end(), [&](auto& r) { return r.contains(px, py); });
+        if (m_atlasOpen && found.empty() && !overGrid) found = followMap(px, py, w, h, now);
         publish(found);
 
         if (std::abs(p.x - m_still.x) > 6 || std::abs(p.y - m_still.y) > 6) { m_still = p; m_stillAt = now; m_dumpedHere = false; }
         const uint64_t asked = m_dumpAt;
         const bool byButton = asked && now >= asked;
-        const bool resting = record && m_gridOpen && !m_dumpedHere && now - m_stillAt >= 1100 && now - m_lastDump >= 1500 && m_written < kPerSession;
+        const bool resting = record && (m_gridOpen || m_atlasOpen) && !m_dumpedHere && now - m_stillAt >= 1100 && now - m_lastDump >= 1500 && m_written < kPerSession;
         if (!byButton && !resting) return;
         if (byButton) m_dumpAt = 0;
         m_dumpedHere = true; m_lastDump = now;
@@ -137,9 +145,69 @@ private:
                 if (auto f = check(n, m_links.at(n.id, offset, read), w, h); f.id && framed(f.id)) { m_links.tooltip = offset; return {f}; }
         return {};
     }
-    Found check(const Node& owner, uintptr_t id, float w, float h) {
+    // Whether an element and everything around it is visible.
+    bool shown(uintptr_t id) const {
+        auto& ui = m_ctx->Ui;
+        for (int i = 0; id && i < 12; ++i) {
+            if (!ui.IsVisible(id)) return false;
+            if (id == ui.GetGameUiRoot() || id == ui.GetUiRoot()) return true;
+            const auto parent = ui.Read(id).ParentAddress;
+            if (!parent || parent == id) return true;
+            id = parent;
+        }
+        return id != 0;
+    }
+    void readMaps() {
+        std::vector<uintptr_t> ids;
+        for (auto& n : m_ctx->Atlas.Nodes(PSDK_ATLAS_NODE_BASIC)) if (n.uiAddress) ids.push_back(n.uiAddress);
+        const auto rects = m_ctx->Ui.ComputeScreenRects(ids);
+        m_maps.clear();
+        for (size_t i = 0; i < ids.size() && i < rects.size(); ++i) {
+            if (!rects[i].ok) continue;
+            Node n; n.id = ids[i]; n.ok = true; n.rect = {rects[i].x, rects[i].y, rects[i].w, rects[i].h};
+            m_maps.push_back(std::move(n));
+        }
+    }
+    // A map and its parts: any of them may be the element that holds the tooltip.
+    std::vector<Node> partsOf(const Node& map) {
+        auto parts = subtree({map.id}, 4, 30);
+        for (auto& p : parts) p.rect = map.rect;
+        return parts;
+    }
+    // The tooltip of the map under the pointer on the Atlas.
+    std::vector<Found> followMap(float px, float py, float w, float h, uint64_t now) {
+        const ReadMemory read = [this](uintptr_t a, void* b, size_t n) { return readMemory(a, b, n); };
+        // The game rebuilds these elements all the time, and they move with the Atlas.
+        if (now - m_mapsAt > 45) { readMaps(); m_mapsAt = GetTickCount64(); }
+        const auto maps = mapsAt(m_maps, px, py, h);
+        if (maps.empty()) return {};
+        m_mapLinks.learn(m_maps, read);
+        std::vector<std::vector<Node>> parts;
+        for (auto& map : maps) {
+            parts.push_back(partsOf(map));
+            for (auto& n : parts.back())
+                if (auto f = check(n, m_mapLinks.at(n.id, m_mapLinks.tooltip, read), w, h, kMapReach); f.id) { m_mapWorked = true; return {f}; }
+        }
+        // Searched while the place is not known. The tooltip must name the map.
+        if (m_mapWorked || now - m_stillAt < 300 || now - m_mapSearchAt < 1000) return {};
+        m_mapSearchAt = now;
+        for (size_t i = 0; i < maps.size(); ++i) {
+            const auto name = m_ctx->Atlas.GetNodeName(maps[i].id);
+            for (auto& n : parts[i]) for (int offset = 0; offset < Links::kSize; offset += 8) {
+                const auto f = check(n, m_mapLinks.at(n.id, offset, read), w, h, kMapReach);
+                if (!f.id || f.rect.w < 200 * h / 1440 || f.rect.h < 60 * h / 1440) continue;
+                const auto texts = subtree({f.id}, 8, 400);
+                if (std::none_of(texts.begin(), texts.end(), [&](auto& t) { return mentions(m_ctx->Ui.GetText(t.id), name); })) continue;
+                m_mapLinks.tooltip = offset;
+                return {f};
+            }
+        }
+        return {};
+    }
+    static constexpr float kMapReach = 200;
+    Found check(const Node& owner, uintptr_t id, float w, float h, float reach = 80) {
         Rect r;
-        if (!id || !m_ctx->Ui.IsVisible(id) || !m_ctx->Ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h) || !belongs(r, owner.rect, w, h)) return {};
+        if (!id || !m_ctx->Ui.IsVisible(id) || !m_ctx->Ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h) || !belongs(r, owner.rect, w, h, reach)) return {};
         if (id != m_accepted) {
             const auto parts = subtree({id}, 8, 400);
             if (std::none_of(parts.begin(), parts.end(), [&](auto& n) { return !m_ctx->Ui.GetText(n.id).empty(); })) return {};
@@ -189,6 +257,39 @@ private:
         }
         return out;
     }
+    // The maps under the pointer, and every element that they, the Atlas and the roots refer to.
+    json atlasDump(float px, float py, float h) {
+        auto& ui = m_ctx->Ui;
+        const ReadMemory read = [this](uintptr_t a, void* b, size_t n) { return readMemory(a, b, n); };
+        auto links = [&](uintptr_t from, int size) {
+            json out = json::array();
+            for (int offset = 0; offset < size; offset += 8) {
+                const auto id = m_mapLinks.at(from, offset, read);
+                if (!id) continue;
+                Rect r;
+                const bool ok = ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h);
+                json texts = json::array();
+                if (ui.IsVisible(id)) for (auto& part : subtree({id}, 6, 60)) if (auto t = ui.GetText(part.id); !t.empty() && texts.size() < 4) texts.push_back(t.substr(0, 60));
+                out.push_back({{"offset", offset}, {"id", hex(id)}, {"visible", ui.IsVisible(id)}, {"rect", ok ? box(r) : json()}, {"texts", texts}});
+            }
+            return out;
+        };
+        readMaps();
+        const auto panel = m_ctx->Atlas.GetPanel();
+        json j{{"panel", hex(panel)}, {"maps_read", m_maps.size()}, {"self", m_mapLinks.self}, {"tooltip", m_mapLinks.tooltip}, {"worked", m_mapWorked}, {"maps", json::array()}, {"around", json::array()}};
+        for (auto& map : mapsAt(m_maps, px, py, h)) {
+            json parts = json::array();
+            for (auto& n : subtree({map.id}, 4, 30)) parts.push_back({{"id", hex(n.id)}, {"depth", n.depth}, {"rect", box(n.rect)}, {"name", n.name}, {"links", links(n.id, Links::kSize)}});
+            j["maps"].push_back({{"id", hex(map.id)}, {"name", m_ctx->Atlas.GetNodeName(map.id)}, {"rect", box(map.rect)}, {"parts", parts}});
+        }
+        for (auto id : {panel, ui.GetGameUiRoot(), ui.GetUiRoot()}) if (id) j["around"].push_back({{"id", hex(id)}, {"links", links(id, 0x1800)}});
+        // Without a map under the pointer: where the nearest ones are.
+        std::vector<Node> closest = m_maps;
+        auto away = [&](const Node& n) { return std::hypot(n.rect.x + n.rect.w / 2 - px, n.rect.y + n.rect.h / 2 - py); };
+        std::sort(closest.begin(), closest.end(), [&](auto& a, auto& b) { return away(a) < away(b); });
+        for (size_t i = 0; i < closest.size() && i < 5; ++i) j["nearest"].push_back({{"id", hex(closest[i].id)}, {"name", m_ctx->Atlas.GetNodeName(closest[i].id)}, {"rect", box(closest[i].rect)}});
+        return j;
+    }
     void dump(const char* reason, POINT p, float w, float h, const std::vector<Found>& found) {
         auto& ui = m_ctx->Ui;
         const auto nodes = walk(24, 6000);
@@ -206,6 +307,7 @@ private:
             if (id) for (auto& part : subtree({id}, 8, 40)) parts.push_back({{"depth", part.depth}, {"rect", box(part.rect)}, {"text", ui.GetText(part.id).substr(0, 60)}});
             j["under"].push_back({{"id", hex(n.id)}, {"rect", box(n.rect)}, {"name", n.name}, {"tooltip", hex(id)}, {"visible", id && ui.IsVisible(id)}, {"parts", parts}});
         }
+        if (m_atlasOpen) j["atlas"] = atlasDump(static_cast<float>(p.x), static_cast<float>(p.y), h);
         auto& list = j["elements"] = json::array();
         for (auto& n : nodes) {
             json e{{"id", hex(n.id)}, {"parent", n.parent}, {"index", n.index}, {"depth", n.depth}, {"rect", box(n.rect)}};
