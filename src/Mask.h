@@ -7,6 +7,8 @@
 #pragma once
 #include "imgui/imgui.h"
 #include "imgui/imgui_internal.h"
+#include <algorithm>
+#include <string>
 #include <vector>
 
 namespace tip {
@@ -40,8 +42,14 @@ inline void cutCommands(ImDrawList* list, const Rect& hole) {
     if (changed) list->CmdBuffer.swap(out);
 }
 
+// What a list of drawings holds, for the dump files: tells whether someone draws into this context at all.
+struct Drawing { std::string name; int viewport = 0, commands = 0, vertices = 0, nearPointer = 0; };
+
 class Mask {
 public:
+    bool describe = false;
+    float px = 0, py = 0;               // the pointer
+    std::vector<Drawing> drawings;      // of the last frame, while `describe` is on
     ~Mask() { detach(); }
     // From DrawUI, with the overlay's context current. The holes count for this frame only.
     void set(ImGuiContext* c, std::vector<Rect> holes) {
@@ -78,6 +86,18 @@ private:
     }
     void cut(ImGuiContext* c) {
         if (c != m_context || c->FrameCount != m_frame) return;
+        if (describe) {
+            drawings.clear();
+            int v = 0;
+            for (auto* viewport : c->Viewports) {
+                for (auto* list : viewport->DrawDataP.CmdLists) {
+                    Drawing d{list->_OwnerName ? list->_OwnerName : "", v, list->CmdBuffer.Size, list->VtxBuffer.Size, 0};
+                    for (auto& x : list->VtxBuffer) d.nearPointer += std::abs(x.pos.x - px) < 400 && std::abs(x.pos.y - py) < 400;
+                    drawings.push_back(std::move(d));
+                }
+                ++v;
+            }
+        }
         for (auto* viewport : c->Viewports) for (auto* list : viewport->DrawDataP.CmdLists) for (auto& hole : m_holes) cutCommands(list, hole);
     }
 };

@@ -72,6 +72,9 @@ struct Tooltip final : PluginSDK::Plugin {
         }
         holes = static_cast<int>(cut.size());
         if (!opt.hide) cut.clear();
+        mask.describe = watcher.dumping();
+        mask.px = static_cast<float>(p.x); mask.py = static_cast<float>(p.y);
+        if (mask.describe) watcher.setDrawings(mask.drawings);
         mask.set(imgui, std::move(cut));
     }
     void DrawSettings() override {
@@ -92,4 +95,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.3.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.3.1","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it.")

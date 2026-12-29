@@ -41,11 +41,11 @@ static int finderTests() {
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, place{1432};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0};
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
 constexpr uintptr_t tile = 0x200000, neighbour = tile + 0x800;      // items follow each other in memory
 constexpr uintptr_t tipId = 0x300000, stale = 0x310000, hint = 0x320000;
-constexpr uintptr_t panel = 0x330000, map1 = 0x340000, map2 = 0x350000, mapTip = 0x360000, mapStale = 0x370000, mapLine = 0x380000, mapLine2 = 0x390000;
+constexpr uintptr_t panel = 0x330000, map1 = 0x340000, map2 = 0x350000, mapTip = 0x360000, mapStale = 0x370000, mapLine = 0x380000, mapLine2 = 0x390000, screen = 0x3a0000;
 int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     auto set = [&](float l, float o, float b, float e) { *x = l; *y = o; *w = b; *t = e; return 1; };
     switch (a) {
@@ -55,7 +55,7 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case tipId: return set(200, 200, 300, 150);
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
-    case panel: return set(0, 0, 800, 600);
+    case panel: case screen: return set(0, 0, 800, 600);
     case map1: return set(540, 255, 30, 30);
     case map2: return set(680, 255, 30, 30);
     case mapTip: case mapLine: return set(200, 200, 300, 150);
@@ -79,6 +79,7 @@ HostAbi host(void* imgui) {
         if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); }
         if (a == tipId) cb(line, 0, u);
         if (a == stale || a == hint) cb(line2, 0, u);
+        if (a == screen) { cb(panel, 0, u); cb(pointerX < 650 ? mapTip : mapStale, 1, u); }
         if (a == mapTip) cb(mapLine, 0, u);
         if (a == mapStale) cb(mapLine2, 0, u);
     };
@@ -89,7 +90,7 @@ HostAbi host(void* imgui) {
     };
     h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
     h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
-    h.ui.read = [](uintptr_t, UiElementAbi* o) -> int32_t { *o = {}; o->valid = 1; return 1; };
+    h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; o->valid = 1; return 1; };
     h.atlas.get_panel = [] { return atlas == 0 ? uintptr_t(0) : atlas == 2 ? hidden : panel; };
     h.atlas.enumerate_nodes = [](int32_t, PsdkAtlasNodeVisitorFn cb, void* u) { for (auto id : {map1, map2}) { AtlasNodeAbi n{}; n.ui_addr = id; cb(&n, u); } };
     h.atlas.get_node_name = [](uintptr_t a, char* b, int32_t n) -> int32_t { strcpy_s(b, n, a == map1 ? "Treacherous Dig Site" : "Augury"); return static_cast<int32_t>(strlen(b)); };
@@ -100,8 +101,6 @@ HostAbi host(void* imgui) {
         words[1] = base;
         if (base == tile) { words[0x100 + 1] = neighbour; words[offset / 8] = tipId; words[0x100 + offset / 8] = stale; }
         if (base == root) words[1512 / 8] = hint;
-        if (base == map1) words[place / 8] = mapTip;
-        if (base == map2) words[place / 8] = mapStale;
         memcpy(b, reinterpret_cast<char*>(words.data()) + (a - base), n);
         return 1;
     };
@@ -148,7 +147,7 @@ static int pluginTests() {
         std::filesystem::path file;
         for (auto& e : std::filesystem::directory_iterator(dir / "dumps")) file = e.path();
         { std::ifstream in(file, std::ios::binary); auto j = json::parse(in, nullptr, false);
-          CHECK(j.is_object() && j["elements"].size() == 4 && j["found"].size() == 1 && j["under"].size() == 1 && j["under"][0]["parts"][1]["text"] == "An Audience with the King"); }
+          CHECK(j.is_object() && j["elements"].size() == 4 && j["found"].size() == 1 && j["under"].size() == 1 && j["under"][0]["parts"][1]["text"] == "An Audience with the King" && j["at_pointer"].size() == 3 && j["at_pointer"].dump().find("An Audience with the King") != std::string::npos && j["drawings"].size() >= 2); }
         auto only = [&](uintptr_t id) { auto f = p.watcher.found(); return f.size() == 1 && f[0].id == id; };
         CHECK(only(mock::tipId));                                    // not the neighbour's old one as well
         mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0;
@@ -173,17 +172,19 @@ static int pluginTests() {
         ImGui::DestroyContext(imgui);                   // the program closes first
         CHECK(!p.mask.attached());
     }
-    {   // A patch moved the place: found again by searching the hovered item.
+    {   // The game does not keep a tooltip where it is expected: nothing else is taken for one, and it works again right after.
         mock::offset = 1448;
         auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         HostAbi h2 = mock::host(c);
         Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
-        draw(p); for (int i = 0; i < 300 && inside(); ++i) { Sleep(10); draw(p); }
+        for (int i = 0; i < 80; ++i) { draw(p); Sleep(10); CHECK(inside() == 4 && p.watcher.found().empty()); }
+        mock::offset = 1432;
+        for (int i = 0; i < 300 && inside(); ++i) { Sleep(10); draw(p); }
         CHECK(inside() == 0 && p.watcher.found()[0].id == mock::tipId);
-        p.OnDisable(); ImGui::DestroyContext(c); mock::offset = 1432;
+        p.OnDisable(); ImGui::DestroyContext(c);
     }
-    for (int place : {1432, 1200}) {    // Maps on the Atlas, no bag open: at the known place, and at one that must be searched.
-        mock::grid = 0; mock::atlas = 1; mock::place = place; mock::pointerX = 550;
+    {   // Maps on the Atlas, no bag open.
+        mock::grid = 0; mock::atlas = 1; mock::pointerX = 550;
         auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         HostAbi h2 = mock::host(c);
         Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
@@ -195,8 +196,8 @@ static int pluginTests() {
         std::filesystem::path file;
         for (auto& e : std::filesystem::directory_iterator(dir / "dumps")) file = std::max(file, e.path());
         { std::ifstream in(file, std::ios::binary); auto j = json::parse(in, nullptr, false);
-          CHECK(j.is_object() && j["atlas"]["maps"].size() == 1 && j["atlas"]["maps"][0]["name"] == "Treacherous Dig Site" && j["atlas"]["tooltip"] == place); }
-        mock::pointerX = 620;               // between the maps: nothing, although both tooltips are still marked as visible
+          CHECK(j.is_object() && j["atlas"]["maps"].size() == 1 && j["atlas"]["maps"][0]["name"] == "Treacherous Dig Site"); }
+        mock::pointerX = 620;               // between the maps: nothing, although the box is still marked as visible
         for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); CHECK(inside() == 4 && p.holes == 0); }
         mock::pointerX = 690; CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].id == mock::mapStale; }) && inside() == 4);
         mock::pointerX = 550; CHECK(until([&] { return inside() == 0; }));
@@ -211,7 +212,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.3.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.3.1");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, Atlas, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

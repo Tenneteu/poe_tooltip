@@ -72,7 +72,7 @@ using ReadMemory = std::function<bool(uintptr_t, void*, size_t)>;
 class Links {
 public:
     int self = -1;          // where an element holds its own address, learned from known elements
-    int tooltip = 1432;     // where it holds the address of its tooltip, as of PoE2 1.0.1
+    static constexpr int tooltip = 1432;    // where it holds the address of its tooltip, as of PoE2 1.0.1
     static constexpr int kSize = 0x800;     // items lie this far apart in memory
 
     void learn(const std::vector<Node>& nodes, const ReadMemory& read) {
