@@ -3,7 +3,7 @@
 A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows the tooltip of an item or of a map on the Atlas, so that you can read it. Prices, badges and buttons beside the tooltip stay visible.
 
 - Works for items in the bag, the stash, shops and other windows with items, while a bag, stash or shop is open.
-- Works for maps on the Atlas (new, not yet tested in the game).
+- Works for maps on the Atlas.
 - Works for the drawing of every plugin, and for the map names and lines of POEFixer's own Atlas overlay. The other plugins need no changes.
 - Can show a blue frame around the tooltip. This is off until you choose it in the settings.
 - Pauses while the POEFixer menu is open.
