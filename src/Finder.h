@@ -9,6 +9,7 @@
 #include "Mask.h"
 #include "Tiers.h"
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -68,6 +69,34 @@ inline std::vector<Node> mapsAt(const std::vector<Node>& maps, float px, float p
 inline bool mentions(std::string text, std::string name) {
     for (auto* s : {&text, &name}) for (char& c : *s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     return !name.empty() && text.find(name) != std::string::npos;
+}
+
+// The area of the game window that holds nodes[inner]: the outermost element around it whose contents are still the size
+// of a window. Its own rectangle counts, and every text in it: a header or a button can reach out of it.
+// nodes: parents before their children. needed: how many texts the window has at least.
+inline Found windowAround(const std::vector<Node>& nodes, const std::vector<std::string>& texts, int inner, int needed, float screenW, float screenH) {
+    const float k = screenH / 1440;
+    auto sized = [&](const Rect& r) { return tooltipSized(r, screenW, screenH) && r.w <= screenW * .5f; };
+    Found best;
+    std::vector<char> in(nodes.size());
+    for (int a = inner; a >= 0 && nodes[a].depth > 0; a = nodes[a].parent) {
+        std::fill(in.begin(), in.end(), char(0));
+        float l = FLT_MAX, t = FLT_MAX, r = -FLT_MAX, b = -FLT_MAX;
+        auto add = [&](const Rect& x, float pad) { l = std::min(l, x.x - pad); t = std::min(t, x.y - pad); r = std::max(r, x.right() + pad); b = std::max(b, x.bottom() + pad); };
+        if (nodes[a].ok && sized(nodes[a].rect)) add(nodes[a].rect, 0);
+        if (nodes[inner].ok) add(nodes[inner].rect, 0);
+        int count = 0;
+        for (int i = a; i < static_cast<int>(nodes.size()); ++i) {
+            auto& n = nodes[i];
+            in[i] = i == a || (n.parent >= 0 && in[n.parent]);
+            if (!in[i] || !n.ok || texts[i].empty()) continue;
+            if (n.rect.right() <= 0 || n.rect.bottom() <= 0 || n.rect.x >= screenW || n.rect.y >= screenH) continue;
+            ++count; add(n.rect, 16 * k);
+        }
+        const Rect area{l, t, r - l, b - t};
+        if (count >= needed && sized(area)) { best.id = nodes[a].id; best.rect = area; }
+    }
+    return best;
 }
 
 using ReadMemory = std::function<bool(uintptr_t, void*, size_t)>;

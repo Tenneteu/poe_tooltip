@@ -43,10 +43,12 @@ public:
         m_wake.notify_all();
         if (m_thread.joinable()) m_thread.join();
         std::lock_guard lock(m_mutex);
-        m_found.clear();
+        m_found.clear(); m_window = {};
     }
     bool running() const { return m_thread.joinable(); }
     std::vector<Found> found() const { std::lock_guard lock(m_mutex); return m_found; }
+    // The Well of Souls window while it offers modifiers, id 0 otherwise.
+    Found window() const { std::lock_guard lock(m_mutex); return m_window; }
     void dumpIn(int ms) { m_dumpAt = GetTickCount64() + ms; }
     bool dumping() const { return record || m_dumpAt; }
     void setDrawings(const std::vector<Drawing>& d) { std::lock_guard lock(m_mutex); m_drawings = d; }
@@ -61,6 +63,7 @@ private:
     std::condition_variable m_wake;
     bool m_stop = false;
     std::vector<Found> m_found;
+    Found m_window;
     std::vector<Drawing> m_drawings;
     std::atomic<int> m_faults{0}, m_written{0}, m_elements{0};
     std::atomic<uint64_t> m_dumpAt{0};
@@ -75,7 +78,9 @@ private:
     std::vector<Node> m_maps;                   // the maps on the Atlas
     std::vector<Rect> m_grids;                  // bags, stash and shops on screen
     uintptr_t m_accepted = 0;                   // the last tooltip that turned out to hold text
-    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0, m_atlasAt = 0, m_mapsAt = 0;
+    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0, m_atlasAt = 0, m_mapsAt = 0, m_wellAt = 0;
+    Found m_well;                               // what was last published as the window
+    int m_offers = 0;                           // as the host answered
     bool m_gridOpen = false, m_atlasOpen = false, m_dumpedHere = false;
     POINT m_still{};
     static constexpr int kPerSession = 200, kKept = 60;
@@ -83,7 +88,7 @@ private:
     void loop() {
         for (;;) {
             const bool ok = guarded(this);
-            if (!ok) { ++m_faults; publish({}); m_names.clear(); forget(); }
+            if (!ok) { ++m_faults; publish({}); setWell({}); m_names.clear(); forget(); }
             std::unique_lock lock(m_mutex);
             if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen ? 25 : 90), [&] { return m_stop; })) return;
         }
@@ -102,10 +107,10 @@ private:
         const auto screen = g.GetScreenSize();
         POINT p{};
         if (!g.IsInGame() || !g.IsForeground() || g.IsMenuVisible() || screen.Height <= 0 || screen.Width <= 0 ||
-            !window || !pointer(window, p)) { publish({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
+            !window || !pointer(window, p)) { publish({}); setWell({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
         const auto now = GetTickCount64();
         const auto area = static_cast<uint64_t>(g.GetAreaChangeCounter());
-        if (area != m_area) { m_area = area; m_names.clear(); forget(); }
+        if (area != m_area) { m_area = area; m_names.clear(); setWell({}); forget(); }
         if (now - m_gridAt > 300) {
             // Is a bag, stash or shop on screen? The answer to the scan is taken on the next round.
             m_gridAt = now; m_grids.clear();
@@ -116,6 +121,8 @@ private:
         }
         const float px = static_cast<float>(p.x), py = static_cast<float>(p.y), w = static_cast<float>(screen.Width), h = static_cast<float>(screen.Height);
         if (now - m_atlasAt > 200) { m_atlasAt = now; m_atlasOpen = shown(m_ctx->Atlas.GetPanel()); if (!m_atlasOpen) m_maps.clear(); }
+        if (m_well.id && !shown(m_well.id)) setWell({});
+        if (now - m_wellAt > (m_offers < 0 ? 1000u : 300u)) { m_wellAt = now; setWell(findWell(w, h)); }
         std::vector<Found> found;
         if (m_gridOpen) {
             // First only what lies at the pointer: a big list elsewhere, such as the passive tree, cannot crowd it out.
@@ -197,6 +204,34 @@ private:
                 if (std::any_of(parts.begin(), parts.end(), [&](auto& n) { const auto t = ui.GetText(n.id); return name.empty() ? centred && !t.empty() : mentions(t, name); }))
                     return {{box.id, map.id, box.rect, map.rect, {}}};
             }
+        }
+        return {};
+    }
+    void setWell(const Found& f) { m_well = f; std::lock_guard lock(m_mutex); m_window = f; }
+    // The host says when modifiers are on offer, but not where. The window is the one that holds the item they are for.
+    Found findWell(float w, float h) {
+        const auto offers = m_ctx->Inventory.ReadUnveilOptions();
+        m_offers = offers.Status;
+        if (offers.Status == 0 || offers.Status == -2) return {};
+        auto& ui = m_ctx->Ui;
+        auto textsOf = [&](const std::vector<Node>& nodes) { std::vector<std::string> t; for (auto& n : nodes) t.push_back(ui.GetText(n.id)); return t; };
+        const int needed = std::max(1, static_cast<int>(offers.Options.size()));
+        const uintptr_t item = offers.Options.empty() ? 0 : offers.Options[0].ItemEntity;
+        const auto nodes = walk(24, 6000);
+        const auto texts = textsOf(nodes);
+        if (item) for (size_t i = 0; i < nodes.size(); ++i) {
+            uintptr_t entity = 0;
+            if (!nodes[i].ok || nodes[i].rect.w > 300 * h / 1440 || nodes[i].rect.h > 500 * h / 1440) continue;
+            if (!readMemory(nodes[i].id + Links::entity, &entity, sizeof(entity)) || entity != item) continue;
+            if (auto f = windowAround(nodes, texts, static_cast<int>(i), needed, w, h); f.id) return f;
+        }
+        // Otherwise by its title, and only with its button: the area has the same name.
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (!nodes[i].ok || !mentions(texts[i], "well of souls")) continue;
+            const auto f = windowAround(nodes, texts, static_cast<int>(i), needed + 1, w, h);
+            if (!f.id) continue;
+            for (size_t b = 0; b < nodes.size(); ++b)
+                if (mentions(texts[b], "confirm") && f.rect.contains(nodes[b].rect.x + nodes[b].rect.w / 2, nodes[b].rect.y + nodes[b].rect.h / 2)) return f;
         }
         return {};
     }
@@ -339,6 +374,7 @@ private:
         for (auto& m : m_item.mods) item["mods"].push_back({{"id", m.id}, {"hash", m.hash}, {"value", m.value}, {"tier", m.tier}, {"tiers", m.tiers}, {"lines", m.lines}});
         for (auto& t : m_item.tags) item["tags"].push_back({{"text", t.text}, {"x", t.x}, {"y", t.y}, {"h", t.h}});
         j["item"] = std::move(item);
+        j["well"] = {{"offers", m_offers}, {"id", hex(m_well.id)}, {"rect", box(m_well.rect)}};
         j["drawings"] = json::array();
         for (auto& d : drawings) j["drawings"].push_back({{"name", d.name}, {"viewport", d.viewport}, {"commands", d.commands}, {"vertices", d.vertices}, {"near_pointer", d.nearPointer}});
         // What lies under the pointer, and what each of these elements refers to at the known place.

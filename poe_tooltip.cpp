@@ -1,4 +1,4 @@
-// Tooltip: hides all overlays where the game shows a tooltip.
+// Tooltip: hides all overlays where the game shows a tooltip or the Well of Souls window.
 //
 // Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
 #include "imgui/imgui.h"
@@ -71,6 +71,7 @@ struct Tooltip final : PluginSDK::Plugin {
                 if (opt.outline)
                     ImGui::GetForegroundDrawList()->AddRect({r.x - 3, r.y - 3}, {r.right() + 3, r.bottom() + 3}, IM_COL32(80, 170, 255, 255), 0, 2);
             }
+            if (const auto f = watcher.window(); f.id && ctx()->Ui.IsVisible(f.id)) cut.push_back(f.rect);
         }
         mask.keep = drawTags(tags);
         holes = static_cast<int>(cut.size());
@@ -108,8 +109,8 @@ struct Tooltip final : PluginSDK::Plugin {
     void DrawSettings() override {
         if (!HostCompatible() || !ctx()->ImGuiContext) return;
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
-        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for items while a bag, stash or shop is open, and for maps on the Atlas.");
-        ImGui::Checkbox("Hide overlays behind tooltips", &opt.hide);
+        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for items while a bag, stash or shop is open, and for maps on the Atlas. The Well of Souls window is kept clear too, while it offers modifiers.");
+        ImGui::Checkbox("Hide overlays behind tooltips and the Well of Souls", &opt.hide);
         ImGui::Checkbox("Show T1 and T2 beside good modifiers", &opt.tiers);
         ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
         ImGui::Checkbox("Show a blue frame around the tooltip", &opt.outline);
@@ -125,4 +126,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.4.1","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks T1 and T2 modifiers.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.5.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks T1 and T2 modifiers.")

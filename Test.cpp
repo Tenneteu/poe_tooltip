@@ -52,18 +52,27 @@ static int finderTests() {
     auto m = mapsAt(maps, 540, 100, H);
     CHECK(m.size() == 2 && m[0].id == 1 && mapsAt(maps, 910, 510, H).size() == 1 && mapsAt(maps, 1200, 900, H).empty());
     CHECK(mentions("TREACHEROUS DIG SITE", "Treacherous Dig Site") && !mentions("Augury", "Plantation") && !mentions("x", ""));
-    std::cout << "PASS - rules for tooltips\n";
+    // A window: full-screen layer > window > slot, title, choices. The title reaches out of it, a label elsewhere is not part of it.
+    std::vector<Node> win{node(1, {0, 0, W, H}), node(2, {0, 0, W, H}, "", 0), node(3, {1300, 300, 800, 700}, "", 1), node(4, {200, 200, 90, 30}, "", 1), node(5, {1600, 350, 150, 300}, "", 2), node(6, {1350, 250, 700, 60}, "", 2), node(7, {1350, 800, 700, 50}, "", 2)};
+    const int depths[] = {0, 1, 2, 2, 3, 3, 3};
+    for (size_t i = 0; i < win.size(); ++i) win[i].depth = depths[i];
+    std::vector<std::string> said{"", "", "", "Label", "", "The Well of Souls", "+20% to something"};
+    auto f = windowAround(win, said, 4, 2, W, H);
+    CHECK(f.id == 3 && f.rect.x == 1300 && f.rect.y == 234 && f.rect.right() == 2100 && f.rect.bottom() == 1000);
+    CHECK(!windowAround(win, said, 4, 4, W, H).id);
+    std::cout << "PASS - rules for tooltips and windows\n";
     return 0;
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1};
 const char* const itemPath = "Metadata/Items/Rings/FourRing1";
 const char* const modId = "IncreasedLife8";
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
 constexpr uintptr_t tile = 0x200000, neighbour = tile + 0x800;      // items follow each other in memory
 constexpr uintptr_t tipId = 0x300000, stale = 0x310000, hint = 0x320000;
 constexpr uintptr_t panel = 0x330000, map1 = 0x340000, map2 = 0x350000, mapTip = 0x360000, mapStale = 0x370000, mapLine = 0x380000, mapLine2 = 0x390000, screen = 0x3a0000, item = 0x3b0000;
+constexpr uintptr_t well = 0x3c0000, slot = 0x3d0000, choice = 0x3e0000, title = 0x3f0000, confirm = 0x400000, wellEntity = 0x500000;
 int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     auto set = [&](float l, float o, float b, float e) { *x = l; *y = o; *w = b; *t = e; return 1; };
     switch (a) {
@@ -74,6 +83,11 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case line: return set(222, 215, 256, 30);
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
+    case well: return set(200, 200, 300, 150);
+    case slot: return set(320, 210, 40, 60);
+    case choice: return set(220, 280, 260, 20);
+    case title: return set(300, 190, 100, 20);
+    case confirm: return set(320, 330, 60, 20);
     case panel: case screen: return set(0, 0, 800, 600);
     case map1: return set(540, 255, 30, 30);
     case map2: return set(680, 255, 30, 30);
@@ -93,9 +107,10 @@ HostAbi host(void* imgui) {
     h.inventory.enumerate = [](PsdkInventoryVisitorFn cb, void* u) { InventoryAbi i{}; i.inventory_id = 1; i.grid_valid = grid; i.cell_size = 50; cb(&i, u); };
     h.ui.get_ui_root = [] { return root; };
     h.ui.get_game_ui_root = [] { return game; };
-    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a != hidden; };
+    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a != hidden && (a != well || (offers && wellShown)); };
     h.ui.enumerate_children = [](uintptr_t a, auto cb, void* u) {
-        if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); }
+        if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); cb(well, 4, u); }
+        if (a == well) { cb(slot, 0, u); cb(choice, 1, u); cb(title, 2, u); cb(confirm, 3, u); }
         if (a == tipId) cb(line, 0, u);
         if (a == stale || a == hint) cb(line2, 0, u);
         if (a == screen) { cb(panel, 0, u); cb(pointerX < 650 ? mapTip : mapStale, 1, u); }
@@ -108,22 +123,27 @@ HostAbi host(void* imgui) {
         return n;
     };
     h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
-    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
+    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; o->valid = 1; return 1; };
     h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.inventory.read_item_path = [](uintptr_t a, char* b, size_t n) -> size_t { if (a != item) return 0; if (b && n) strcpy_s(b, n, itemPath); return strlen(itemPath) + 1; };
     h.inventory.read_item_mods_summary = [](uintptr_t a, ItemModsSummaryAbi* o) -> int32_t { *o = {}; o->valid = a == item; o->is_identified = 1; o->rarity = rarity; return o->valid; };
     h.inventory.enumerate_item_mods_by_entity = [](uintptr_t, PsdkModVisitorFn cb, void* u) { ModAbi m{}; m.id_addr = reinterpret_cast<uintptr_t>(modId); m.value0 = 130; cb(&m, PSDK_MOD_KIND_EXPLICIT, u); };
+    h.enumerate_unveil_options = [](PsdkUnveilOptionVisitorFn cb, void* u) -> int32_t {
+        if (offers > 0 && cb) { UnveilOptionAbi o{}; o.size_bytes = sizeof(o); o.item_entity = wellEntity; cb(&o, u); }
+        return offers;
+    };
     h.atlas.get_panel = [] { return atlas == 0 ? uintptr_t(0) : atlas == 2 ? hidden : panel; };
     h.atlas.enumerate_nodes = [](int32_t, PsdkAtlasNodeVisitorFn cb, void* u) { for (auto id : {map1, map2}) { AtlasNodeAbi n{}; n.ui_addr = id; cb(&n, u); } };
     h.atlas.get_node_name = [](uintptr_t a, char* b, int32_t n) -> int32_t { strcpy_s(b, n, a == map1 ? "Treacherous Dig Site" : "Augury"); return static_cast<int32_t>(strlen(b)); };
     h.memory.read = [](uintptr_t a, void* b, size_t n) -> int32_t {
         const uintptr_t base = a & ~uintptr_t(0xffff);
-        if (base < root || base > mapLine2 || a - base + n > 0x1000) return 0;
+        if (base < root || base > confirm || a - base + n > 0x1000) return 0;
         std::vector<uintptr_t> words(0x200);
         words[1] = base;
         if (base == tile) { words[0x100 + 1] = neighbour; words[offset / 8] = tipId; words[0x4E0 / 8] = item; words[0x100 + offset / 8] = stale; }
         if (base == root) words[1512 / 8] = hint;
+        if (base == slot && wellItem) words[0x4E0 / 8] = wellEntity;
         memcpy(b, reinterpret_cast<char*>(words.data()) + (a - base), n);
         return 1;
     };
@@ -238,6 +258,25 @@ static int pluginTests() {
         mock::atlas = 2; CHECK(until([&] { return inside() == 4; }));       // the Atlas was closed
         p.OnDisable(); ImGui::DestroyContext(c); mock::grid = 1; mock::atlas = 0;
     }
+    {   // The Well of Souls, no bag open and the pointer elsewhere.
+        mock::grid = 0; mock::pointerX = 700;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        p.opt = {}; p.apply();
+        auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
+        for (int i = 0; i < 60; ++i) { draw(p); Sleep(10); CHECK(inside() == 4 && !p.watcher.window().id); }
+        mock::offers = 1; CHECK(until([&] { return inside() == 0; }) && beside() == 8 && p.watcher.window().id == mock::well);
+        mock::wellShown = 0; draw(p); CHECK(inside() == 4);                                 // closed: gone in the same frame
+        mock::wellShown = 1; CHECK(until([&] { return inside() == 0; }));
+        mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0;
+        CHECK(until([&] { return inside() == 0; }));
+        mock::offers = 0; CHECK(until([&] { return inside() == 4 && !p.watcher.window().id; }));
+        mock::wellItem = 0; mock::offers = -1; CHECK(until([&] { return inside() == 0; }) && beside() == 8);    // by its title
+        p.opt.hide = false; draw(p); CHECK(inside() == 4);
+        p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.window().id);
+        mock::grid = 1; mock::offers = 0; mock::wellItem = 1;
+    }
     Tooltip old; HostAbi oldHost = h; oldHost.size_bytes = 16;
     PluginSDK_AttachHost(&old, &oldHost, ""); old.OnEnable(true); old.DrawUI(); old.DrawSettings(); old.OnDisable();
     CHECK(!old.watcher.running());
@@ -246,9 +285,9 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.4.1");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.5.0");
     FreeLibrary(dll);
-    std::cout << "PASS - hiding, Atlas, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
+    std::cout << "PASS - hiding, Atlas, Well of Souls, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
 }
 int main() { return tierTests() || finderTests() || pluginTests(); }
