@@ -173,6 +173,7 @@ static int pluginTests() {
         p.opt.tiers = true; p.apply(); mock::rarity = 3;           // unique items have no tiers
         for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(!tagged() && inside() == 0);
         mock::rarity = 2; for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged());
+        p.watcher.dumpIn(100000); draw(p); draw(p);        // the pointer already rests, so the first file follows at once: have the drawings listed before
         p.opt.outline = p.opt.record = true; p.apply();
         auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { draw(p); Sleep(10); } return done(); };
         CHECK(until([&] { return inside() == 0; }) && beside() == 8 && lit(300, 197.5f));   // hidden inside, kept beside, framed
@@ -245,7 +246,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.4.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.4.1");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, Atlas, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
