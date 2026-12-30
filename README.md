@@ -7,7 +7,7 @@ A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins whe
 - Keeps the Well of Souls window clear as well, while it offers modifiers to choose from (new in 0.5.0, not yet tested in the game).
 - Hides the radar and other overlays behind the Runeshape Combinations panel, and keeps the prices and weights that Ninja Pricer shows on its rows. Also covers the tooltips of its rewards (new in 0.6.0, not yet tested in the game).
 - Works for the drawing of every plugin, and for the map names and lines of POEFixer's own Atlas overlay. The other plugins need no changes.
-- Marks **T1** (gold) and **T2** (green) modifiers on the normal tooltip of magic and rare items, without holding Alt. `T1+T4` means that the game added two modifiers up in one line. Needs the game in English. Waystones and modifiers with only one tier get no mark. The tiers come from the tables that POEFixer installs.
+- Marks the tiers of modifiers on the normal tooltip of magic and rare items, without holding Alt: **T1** in gold, **T2** in green, weaker ones in grey. You choose in the settings which tiers are shown, or all of them. At first it is T1 and T2. `T1+T4` means that the game added two modifiers up in one line. Needs the game in English. Waystones and modifiers with only one tier get no mark. The tiers come from the tables that POEFixer installs.
 - Can show a blue frame around the tooltip. This is off until you choose it in the settings.
 - Pauses while the POEFixer menu is open.
 

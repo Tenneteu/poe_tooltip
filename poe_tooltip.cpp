@@ -11,6 +11,7 @@ using namespace tip;
 
 struct Options {
     bool hide = true, tiers = true, outline = false, record = false;
+    unsigned chosen = kBestTiers;               // which tiers
     bool operator==(const Options&) const = default;
 };
 
@@ -30,6 +31,10 @@ struct Tooltip final : PluginSDK::Plugin {
         const auto j = json::parse(in, nullptr, false);
         auto get = [&](const char* key, bool& v) { if (j.is_object() && j.contains(key) && j[key].is_boolean()) v = j[key].get<bool>(); };
         get("hide", opt.hide); get("show_tiers", opt.tiers); get("show_frame", opt.outline); get("write_dumps", opt.record);   // the test versions saved both as "outline" and "record", switched on
+        if (j.is_object() && j.contains("tiers") && j["tiers"].is_array()) {
+            opt.chosen = 0;
+            for (auto& t : j["tiers"]) if (t.is_number_integer()) opt.chosen |= tierBit(static_cast<int>(std::clamp<int64_t>(t.get<int64_t>(), 0, 99)));
+        }
         saved = opt;
         if (!HostCompatible() || enabled) return;
         apply();
@@ -44,10 +49,11 @@ struct Tooltip final : PluginSDK::Plugin {
     }
     void SaveSettings() override {
         if (opt == saved || DirectoryPath().empty()) return;
-        json j{{"hide", opt.hide}, {"show_tiers", opt.tiers}, {"show_frame", opt.outline}, {"write_dumps", opt.record}};
+        json j{{"hide", opt.hide}, {"show_tiers", opt.tiers}, {"show_frame", opt.outline}, {"write_dumps", opt.record}, {"tiers", json::array()}};
+        for (int t = 1; t <= kTierChoices; ++t) if (opt.chosen & tierBit(t)) j["tiers"].push_back(t);
         if (writeFile(file(), j.dump(2))) saved = opt;
     }
-    void apply() { watcher.record = opt.record; watcher.tiers = opt.tiers; }
+    void apply() { watcher.record = opt.record; watcher.tiers = opt.tiers; watcher.chosen = opt.chosen; }
 
     void DrawUI() override {
         if (!enabled || !HostCompatible() || !ctx()->ImGuiContext) return;
@@ -97,7 +103,7 @@ struct Tooltip final : PluginSDK::Plugin {
             const float size = std::max(10.f, t.h * .58f), pad = size * .18f;
             const auto text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, t.text.c_str());
             const float x = std::max(1.f, r.x + t.x - text.x - 2 * pad - 1), y = r.y + t.y + (t.h - text.y) / 2;
-            const ImU32 color = t.best == 1 ? IM_COL32(255, 205, 70, 255) : IM_COL32(110, 220, 120, 255);
+            const ImU32 color = t.best == 1 ? IM_COL32(255, 205, 70, 255) : t.best == 2 ? IM_COL32(110, 220, 120, 255) : IM_COL32(190, 190, 190, 255);
             list->AddRectFilled({x, y - 1}, {x + text.x + 2 * pad, y + text.y + 1}, IM_COL32(15, 15, 15, 235), 3);
             list->AddRect({x, y - 1}, {x + text.x + 2 * pad, y + text.y + 1}, color, 3);
             list->AddText(ImGui::GetFont(), size, {x + pad, y}, color, t.text.c_str());
@@ -107,13 +113,26 @@ struct Tooltip final : PluginSDK::Plugin {
         ImGui::PopStyleVar();
         return list;
     }
+    void drawChoice() {
+        ImGui::Indent();
+        bool all = opt.chosen == kAllTiers;
+        if (ImGui::Checkbox("All tiers", &all)) opt.chosen = all ? kAllTiers : kBestTiers;
+        ImGui::SetItemTooltip("Switch it off to go back to T1 and T2.");
+        const float step = ImGui::CalcTextSize("T10+").x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::GetStyle().ItemSpacing.x * 2, left = ImGui::GetCursorPosX();
+        for (int t = 1; t <= kTierChoices; ++t) {
+            if ((t - 1) % 5) ImGui::SameLine(left + step * static_cast<float>((t - 1) % 5));
+            ImGui::CheckboxFlags(("T" + std::to_string(t) + (t == kTierChoices ? "+" : "")).c_str(), &opt.chosen, tierBit(t));
+        }
+        ImGui::Unindent();
+    }
     void DrawSettings() override {
         if (!HostCompatible() || !ctx()->ImGuiContext) return;
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for items while a bag, stash or shop is open, and for maps on the Atlas. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel the radar is hidden, and the prices and weights on its rows stay.");
         ImGui::Checkbox("Hide overlays behind tooltips and game windows", &opt.hide);
-        ImGui::Checkbox("Show T1 and T2 beside good modifiers", &opt.tiers);
-        ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
+        ImGui::Checkbox("Show the tiers of modifiers", &opt.tiers);
+        ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2, grey is every weaker one.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
+        if (opt.tiers) drawChoice();
         ImGui::Checkbox("Show a blue frame around the tooltip", &opt.outline);
         ImGui::SeparatorText("Diagnostics");
         ImGui::Checkbox("Write a dump file when the pointer rests on something", &opt.record);
@@ -127,4 +146,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.6.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks T1 and T2 modifiers.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.7.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks the tiers of modifiers.")

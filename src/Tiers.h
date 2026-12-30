@@ -17,6 +17,11 @@
 #include <vector>
 
 namespace tip {
+// Which tiers are marked, one bit each. The last one stands for tier 10 and every weaker one.
+constexpr int kTierChoices = 10;
+constexpr unsigned kAllTiers = (1u << kTierChoices) - 1, kBestTiers = 3;
+inline unsigned tierBit(int tier) { return tier < 1 ? 0 : 1u << (std::min(tier, kTierChoices) - 1); }
+
 // One modifier of an item. Tier 1 is the best. `tiers` is how many there are for this item class.
 struct TieredMod {
     std::string id;
@@ -25,7 +30,7 @@ struct TieredMod {
     int tier = 0, tiers = 0;                    // 0: not in the table
     std::vector<std::string> lines;             // its lines in the tooltip, as `plain` writes them
     // With a single tier there is nothing to compare.
-    bool good() const { return tiers > 1 && (tier == 1 || tier == 2); }
+    bool marked(unsigned chosen) const { return tiers > 1 && (tierBit(tier) & chosen); }
 };
 
 // A line without markup, capitals and numbers: "+39% to [Resistances|Fire Resistance]" is "#% to fire resistance".
@@ -135,8 +140,8 @@ private:
 struct TextLine { std::string text; float y = 0, h = 0, x = 0; };
 struct Tag { std::string text; int best = 0; float x = 0, y = 0, h = 0; };     // at the left end of its line
 
-// The game adds modifiers of the same kind up to one line. Its tag names them all, if one of them is good: "T1+T4".
-inline std::vector<Tag> tagsFor(const std::vector<TextLine>& lines, const std::vector<TieredMod>& mods) {
+// The game adds modifiers of the same kind up to one line. Its tag names them all, if one of them is chosen: "T1+T4".
+inline std::vector<Tag> tagsFor(const std::vector<TextLine>& lines, const std::vector<TieredMod>& mods, unsigned chosen = kBestTiers) {
     std::map<std::string, std::vector<size_t>> places;
     std::vector<std::vector<float>> numbers(lines.size());
     for (size_t i = 0; i < lines.size(); ++i) if (const auto key = plain(lines[i].text, &numbers[i]); !key.empty()) places[key].push_back(i);
@@ -145,7 +150,7 @@ inline std::vector<Tag> tagsFor(const std::vector<TextLine>& lines, const std::v
     std::vector<Tag> out;
     for (auto& [key, from] : wanted) {
         const auto at = places.find(key);
-        if (at == places.end() || std::none_of(from.begin(), from.end(), [](auto* m) { return m->good(); })) continue;
+        if (at == places.end() || std::none_of(from.begin(), from.end(), [&](auto* m) { return m->marked(chosen); })) continue;
         // An implicit modifier or a rune can have the same words. They stand above, so the last line counts, unless the value tells.
         size_t line = at->second.back();
         if (from.size() == 1 && from[0]->lines.size() == 1)
@@ -155,8 +160,8 @@ inline std::vector<Tag> tagsFor(const std::vector<TextLine>& lines, const std::v
         std::sort(tiers.begin(), tiers.end());
         Tag tag;
         for (int t : tiers) tag.text += (tag.text.empty() ? "T" : "+T") + std::to_string(t);
-        tag.best = 9;
-        for (auto* m : from) if (m->good()) tag.best = std::min(tag.best, m->tier);
+        tag.best = 99;
+        for (auto* m : from) if (m->tiers > 1) tag.best = std::min(tag.best, m->tier);
         tag.x = lines[line].x; tag.y = lines[line].y; tag.h = lines[line].h;
         out.push_back(std::move(tag));
     }

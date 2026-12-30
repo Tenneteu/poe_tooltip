@@ -26,6 +26,7 @@ inline bool writeFile(const std::filesystem::path& file, const std::string& text
 class Watcher {
 public:
     std::atomic<bool> record{false}, tiers{true};
+    std::atomic<unsigned> chosen{kBestTiers};       // which tiers get a tag
     static inline std::filesystem::path tables;     // for tests. Otherwise POEFixer's own folder
     static inline bool (*pointer)(HWND, POINT&) = [](HWND window, POINT& p) { return GetCursorPos(&p) && ScreenToClient(window, &p); };
     explicit Watcher(const PluginSDK::Context* ctx) : m_ctx(ctx) {}
@@ -331,7 +332,8 @@ private:
             m_tiers.look(m_item.itemClass, t);
             m_item.mods.push_back(std::move(t));
         }
-        if (std::none_of(m_item.mods.begin(), m_item.mods.end(), [](auto& m) { return m.good(); })) return {};
+        const unsigned wanted = chosen;
+        if (std::none_of(m_item.mods.begin(), m_item.mods.end(), [&](auto& m) { return m.marked(wanted); })) return {};
         std::vector<TextLine> lines;
         for (auto& n : subtree({id}, 8, 400)) {
             if (!n.ok) continue;
@@ -347,7 +349,7 @@ private:
         }
         // In reading order.
         std::stable_sort(lines.begin(), lines.end(), [](auto& a, auto& b) { return a.y < b.y; });
-        return m_item.tags = tagsFor(lines, m_item.mods);
+        return m_item.tags = tagsFor(lines, m_item.mods, wanted);
     }
     // The visible elements below the roots, the topmost parent included.
     std::vector<Node> walk(int maxDepth, size_t limit, const POINT* at = nullptr) {

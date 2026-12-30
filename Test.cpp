@@ -25,6 +25,9 @@ static int tierTests() {
     auto t = tagsFor(lines, {life, hybrid, fire, weak, only});
     // The value tells which of two equal lines it is. Weak ones and those without a choice get nothing.
     CHECK(t.size() == 2 && t[0].text == "T2" && t[0].y == 10 && t[0].best == 2 && t[1].text == "T1+T4" && t[1].y == 70 && t[1].best == 1);
+    t = tagsFor(lines, {life, hybrid, fire, weak, only}, tierBit(5)); CHECK(t.size() == 1 && t[0].text == "T5" && t[0].best == 5);
+    t = tagsFor(lines, {life, hybrid, fire, weak, only}, kAllTiers); CHECK(t.size() == 4 && t[3].text == "T4" && t[3].best == 4);
+    CHECK(tagsFor(lines, {life, fire, weak}, 0).empty() && tierBit(13) == tierBit(10) && !tierBit(0) && (kAllTiers & tierBit(13)));
     fire.value = 77;                            // unknown: the last line, because implicit modifiers and runes stand above
     t = tagsFor(lines, {fire}); CHECK(t.size() == 1 && t[0].y == 100);
     CHECK(tagsFor({}, {life}).empty() && tagsFor(lines, {}).empty());
@@ -204,7 +207,10 @@ static int pluginTests() {
         auto tagged = [&] { for (float x = 201; x < 221; x += 1) for (float y = 210; y < 240; y += 2) if (lit(x, y)) return true; return false; };
         CHECK(p.watcher.found()[0].tags.size() == 1 && p.watcher.found()[0].tags[0].text == "T1" && tagged() && inside() == 0);
         p.opt.tiers = false; p.apply(); draw(p); CHECK(!tagged() && inside() == 0);
-        p.opt.tiers = true; p.apply(); mock::rarity = 3;           // unique items have no tiers
+        p.opt.tiers = true; p.opt.chosen = tierBit(2) | tierBit(12); p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(!tagged());
+        p.SaveSettings(); { std::ifstream in(p.file(), std::ios::binary); CHECK(json::parse(in)["tiers"] == json({2, 10})); }
+        p.opt.chosen = kAllTiers; p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged());
+        p.opt.chosen = kBestTiers; p.apply(); mock::rarity = 3;           // unique items have no tiers
         for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(!tagged() && inside() == 0);
         mock::rarity = 2; for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged());
         p.watcher.dumpIn(100000); draw(p); draw(p);        // the pointer already rests, so the first file follows at once: have the drawings listed before
@@ -233,7 +239,8 @@ static int pluginTests() {
         p.OnDisable();
         CHECK(!p.watcher.running() && !p.mask.attached());
         draw(p); CHECK(inside() == 4);
-        p.OnEnable(true); CHECK(!p.opt.outline && p.opt.record);
+        p.OnEnable(true); CHECK(!p.opt.outline && p.opt.record && p.opt.chosen == kBestTiers);
+        p.opt.chosen = tierBit(1) | tierBit(3); p.SaveSettings(); p.OnDisable(); p.opt = {}; p.OnEnable(true); CHECK(p.opt.chosen == 5); p.opt.chosen = kBestTiers;
         p.opt.outline = true; p.SaveSettings(); p.OnDisable();       // a chosen frame survives a restart or an update
         p.opt = {}; p.OnEnable(true); CHECK(p.opt.outline && p.opt.hide);
         CHECK(until([&] { return inside() == 0; }));
@@ -316,7 +323,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.6.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.7.0");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, Atlas, Well of Souls, Runeshape Combinations, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
