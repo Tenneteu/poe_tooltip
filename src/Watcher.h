@@ -25,7 +25,7 @@ inline bool writeFile(const std::filesystem::path& file, const std::string& text
 }
 class Watcher {
 public:
-    std::atomic<bool> record{false}, tiers{true};
+    std::atomic<bool> record{false}, tiers{true}, level{true};
     std::atomic<unsigned> chosen{kBestTiers};       // which tiers get a tag
     static inline std::filesystem::path tables;     // for tests. Otherwise POEFixer's own folder
     static inline bool (*pointer)(HWND, POINT&) = [](HWND window, POINT& p) { return GetCursorPos(&p) && ScreenToClient(window, &p); };
@@ -81,7 +81,7 @@ private:
     std::vector<Node> m_nodes;                  // the interface tree, read a few times a second
     Links m_links;
     Tiers m_tiers;
-    struct { uintptr_t id = 0, owner = 0, entity = 0; uint64_t at = 0; std::string path, itemClass; std::vector<TieredMod> mods; std::vector<Tag> tags; } m_item;   // the item of the last tooltip
+    struct { uintptr_t id = 0, owner = 0, entity = 0; uint64_t at = 0; std::string path, itemClass; std::vector<TieredMod> mods; std::vector<Tag> tags; int level = 0; } m_item;   // the item of the last tooltip
     std::vector<Node> m_maps;                   // the maps on the Atlas
     std::vector<Rect> m_grids;                  // bags, stash and shops on screen
     uintptr_t m_accepted = 0;                   // the last tooltip that turned out to hold text
@@ -146,7 +146,7 @@ private:
             // Where it is, the overlay asks in every frame. Here only the tags are made.
             const Rect r{tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h}, area{tip.ElementRect.x, tip.ElementRect.y, tip.ElementRect.w, tip.ElementRect.h};
             if (tip.Shown && tip.TooltipElement && tip.Rect.ok && tooltipSized(r, w, h))
-                found = {{tip.TooltipElement, tip.Element, r, area, tiers && tip.ItemEntity ? tags(tip.Element, tip.TooltipElement, r, tip.ItemEntity) : std::vector<Tag>(), true}};
+                found = {{tip.TooltipElement, tip.Element, r, area, (tiers || level) && tip.ItemEntity ? tags(tip.Element, tip.TooltipElement, r, tip.ItemEntity) : std::vector<Tag>(), true}};
         } else if (m_gridOpen) {
             // First only what lies at the pointer: a big list elsewhere, such as the passive tree, cannot crowd it out.
             found = follow(walk(24, 4000, &p), px, py, w, h);
@@ -308,7 +308,7 @@ private:
             if (std::none_of(parts.begin(), parts.end(), [&](auto& n) { return !m_ctx->Ui.GetText(n.id).empty(); })) return {};
             m_accepted = id;
         }
-        return {id, owner.id, r, owner.rect, tiers ? tags(owner.id, id, r, itemOf(owner.id)) : std::vector<Tag>()};
+        return {id, owner.id, r, owner.rect, tiers || level ? tags(owner.id, id, r, itemOf(owner.id)) : std::vector<Tag>()};
     }
     // Texts and modifiers are read again a few times a second: the game fills a tooltip after it appears, and items change.
     uintptr_t itemOf(uintptr_t owner) const { uintptr_t e = 0; return readMemory(owner + Links::entity, &e, sizeof(e)) ? e : 0; }
@@ -324,17 +324,19 @@ private:
         m_item.entity = entity;
         m_item.itemClass = m_tiers.classOf(m_item.path);
         // A high tier on a waystone is a danger, not a find.
-        if (m_item.itemClass.empty() || m_item.itemClass == "Waystones") return {};
+        if (m_item.itemClass == "Waystones") return {};
         const auto mods = inventory.ReadItemMods(entity);
-        if (!mods.Valid || !mods.IsIdentified || (mods.Rarity != 1 && mods.Rarity != 2)) return {};
-        for (auto& m : mods.ExplicitMods) {
+        if (!mods.Valid) return {};
+        const bool marks = tiers && !m_item.itemClass.empty() && mods.IsIdentified && (mods.Rarity == 1 || mods.Rarity == 2);
+        m_item.level = mods.ItemLevel;
+        if (marks) for (auto& m : mods.ExplicitMods) {
             TieredMod t;
             t.id = m.Id; t.hash = m.Hash32; t.value = m.Value0;
             m_tiers.look(m_item.itemClass, t);
             m_item.mods.push_back(std::move(t));
         }
         const unsigned wanted = chosen;
-        if (std::none_of(m_item.mods.begin(), m_item.mods.end(), [&](auto& m) { return m.marked(wanted); })) return {};
+        if (!level && std::none_of(m_item.mods.begin(), m_item.mods.end(), [&](auto& m) { return m.marked(wanted); })) return {};
         std::vector<TextLine> lines;
         for (auto& n : subtree({id}, 8, 400)) {
             if (!n.ok) continue;
@@ -344,13 +346,15 @@ private:
             float row = 0;
             for (size_t from = 0; from <= text.size(); ++row) {
                 const auto to = std::min(text.find('\n', from), text.size());
-                lines.push_back({text.substr(from, to - from), n.rect.y - r.y + n.rect.h * row / count, n.rect.h / count, n.rect.x - r.x});
+                lines.push_back({text.substr(from, to - from), n.rect.y - r.y + n.rect.h * row / count, n.rect.h / count, n.rect.x - r.x, n.rect.w});
                 from = to + 1;
             }
         }
         // In reading order.
         std::stable_sort(lines.begin(), lines.end(), [](auto& a, auto& b) { return a.y < b.y; });
-        return m_item.tags = tagsFor(lines, m_item.mods, wanted);
+        m_item.tags = tagsFor(lines, m_item.mods, wanted);
+        if (level) for (auto& t : levelTag(lines, m_item.level)) m_item.tags.push_back(t);
+        return m_item.tags;
     }
     // The visible elements below the roots, the topmost parent included.
     std::vector<Node> walk(int maxDepth, size_t limit, const POINT* at = nullptr) {
@@ -436,7 +440,7 @@ private:
         j["found"] = json::array();
         for (auto& f : found) j["found"].push_back({{"id", hex(f.id)}, {"owner", hex(f.owner)}, {"rect", box(f.rect)}, {"area", box(f.area)}});
         j["offsets"] = {{"self", m_links.self}, {"tooltip", m_links.tooltip}};
-        json item{{"entity", hex(m_item.entity)}, {"path", m_item.path}, {"class", m_item.itemClass}, {"mods", json::array()}, {"tags", json::array()}};
+        json item{{"entity", hex(m_item.entity)}, {"path", m_item.path}, {"class", m_item.itemClass}, {"level", m_item.level}, {"mods", json::array()}, {"tags", json::array()}};
         for (auto& m : m_item.mods) item["mods"].push_back({{"id", m.id}, {"hash", m.hash}, {"value", m.value}, {"tier", m.tier}, {"tiers", m.tiers}, {"lines", m.lines}});
         for (auto& t : m_item.tags) item["tags"].push_back({{"text", t.text}, {"x", t.x}, {"y", t.y}, {"h", t.h}});
         j["item"] = std::move(item);

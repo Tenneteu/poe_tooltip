@@ -2,6 +2,10 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 1.0.0
+
+- New option "Show the item level": tooltips show it beside the item type, for example "iLvl 82", without holding Alt. It is on at first and also works on normal, unique and unidentified items. Waystones are left out.
+
 ## 0.9.1
 
 - Windows of other plugins stay visible over the game's panels, for example the Expedition Planner beside Runeshape Combinations. Only the radar, the Atlas overlay and other drawings of the game world are hidden there.

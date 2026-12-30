@@ -31,6 +31,11 @@ static int tierTests() {
     fire.value = 77;                            // unknown: the last line, because implicit modifiers and runes stand above
     t = tagsFor(lines, {fire}); CHECK(t.size() == 1 && t[0].y == 100);
     CHECK(tagsFor({}, {life}).empty() && tagsFor(lines, {}).empty());
+    // The item level: places from a dump file, with a rune's box beside the item's.
+    std::vector<TextLine> boots{{"Rift Slippers", 6.3f, 33.3f, 397.4f, 241.2f}, {"Sekhema Sandals", 39.6f, 33.3f, 397.4f, 241.2f}, {"[Rune|Rune]", 80, 29.7f, 1162.4f, 59.4f}, {"Boots", 88.2f, 29.7f, 484.7f, 66.6f}, {"[Quality]: <augmented>{+20%}", 117.9f, 29.7f, 438.8f, 158.4f}};
+    t = levelTag(boots, 82); CHECK(t.size() == 1 && t[0].text == "iLvl 82" && !t[0].best && t[0].y == 88.2f && t[0].x < 484 && t[0].x > 470);
+    CHECK(levelTag(boots, 0).empty() && levelTag({}, 82).empty() && levelTag({boots[0]}, 82)[0].y == 6.3f);
+    boots.push_back({"Item Level: <valuedefault>{82}", 147, 29.7f, 440, 150}); CHECK(levelTag(boots, 82).empty());
     Tiers none("missing"); TieredMod m{"Life9"}; CHECK(none.classOf("x").empty()); none.look("Rings", m); CHECK(!m.tier);
     std::cout << "PASS - modifier tiers\n";
     return 0;
@@ -167,7 +172,7 @@ HostAbi host(void* imgui) {
     h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; if (a == runeTitle) o->parent_addr = runePanel; o->valid = 1; return 1; };
     h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.inventory.read_item_path = [](uintptr_t a, char* b, size_t n) -> size_t { if (a != item) return 0; if (b && n) strcpy_s(b, n, itemPath); return strlen(itemPath) + 1; };
-    h.inventory.read_item_mods_summary = [](uintptr_t a, ItemModsSummaryAbi* o) -> int32_t { *o = {}; o->valid = a == item; o->is_identified = 1; o->rarity = rarity; return o->valid; };
+    h.inventory.read_item_mods_summary = [](uintptr_t a, ItemModsSummaryAbi* o) -> int32_t { *o = {}; o->valid = a == item; o->is_identified = 1; o->rarity = rarity; o->item_level = 82; return o->valid; };
     h.inventory.enumerate_item_mods_by_entity = [](uintptr_t, PsdkModVisitorFn cb, void* u) { ModAbi m{}; m.id_addr = reinterpret_cast<uintptr_t>(modId); m.value0 = 130; cb(&m, PSDK_MOD_KIND_EXPLICIT, u); };
     h.enumerate_unveil_options = [](PsdkUnveilOptionVisitorFn cb, void* u) -> int32_t {
         if (offers > 0 && cb) { UnveilOptionAbi o{}; o.size_bytes = sizeof(o); o.item_entity = wellEntity; cb(&o, u); }
@@ -251,6 +256,10 @@ static int pluginTests() {
         CHECK(inside() == 0 && beside() == 8 && !lit(300, 197.5f));
         // The tag of the modifier is drawn inside the tooltip, where everything else is hidden.
         auto tagged = [&] { for (float x = 201; x < 221; x += 1) for (float y = 210; y < 240; y += 2) if (lit(x, y)) return true; return false; };
+        // The item level is beside the only text, where the T1 is. Its own test follows.
+        CHECK(p.opt.level && p.watcher.found()[0].tags.size() == 2 && p.watcher.found()[0].tags[1].text == "iLvl 82");
+        p.opt.tiers = false; draw(p); CHECK(tagged() && inside() == 0);
+        p.opt.tiers = true; p.opt.level = false; p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); }
         CHECK(p.watcher.found()[0].tags.size() == 1 && p.watcher.found()[0].tags[0].text == "T1" && tagged() && inside() == 0);
         p.opt.tiers = false; p.apply(); draw(p); CHECK(!tagged() && inside() == 0);
         p.opt.tiers = true; p.opt.chosen = tierBit(2) | tierBit(12); p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(!tagged());
@@ -258,6 +267,8 @@ static int pluginTests() {
         p.opt.chosen = kAllTiers; p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged());
         p.opt.chosen = kBestTiers; p.apply(); mock::rarity = 3;           // unique items have no tiers
         for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(!tagged() && inside() == 0);
+        p.opt.level = true; p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged() && p.watcher.found()[0].tags.size() == 1);    // but a level
+        p.opt.level = false; p.apply(); p.SaveSettings(); { std::ifstream in(p.file(), std::ios::binary); CHECK(json::parse(in)["show_item_level"] == false); }
         mock::rarity = 2; for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged());
         p.watcher.dumpIn(100000); draw(p); draw(p);        // the pointer already rests, so the first file follows at once: have the drawings listed before
         p.opt.outline = p.opt.record = true; p.apply();
@@ -391,7 +402,7 @@ static int pluginTests() {
         auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
         draw(p); CHECK(inside() == 4);
         mock::told = 2; draw(p); CHECK(inside() == 0 && beside() == 8 && p.holes == 1);
-        CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].told && f[0].tags.size() == 1; }));
+        CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].told && f[0].tags.size() == 2; }));
         draw(p); bool tag = false; for (float x = 201; x < 221; x += 1) for (float y = 210; y < 240; y += 2) tag |= lit(x, y);
         CHECK(tag && p.holes == 1);
         mock::told = 0; draw(p); CHECK(inside() == 4 && p.holes == 0);
@@ -410,7 +421,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.9.1");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.0.0");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

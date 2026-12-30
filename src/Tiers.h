@@ -137,8 +137,25 @@ private:
     }
 };
 
-struct TextLine { std::string text; float y = 0, h = 0, x = 0; };
-struct Tag { std::string text; int best = 0; float x = 0, y = 0, h = 0; };     // at the left end of its line
+struct TextLine { std::string text; float y = 0, h = 0, x = 0, w = 0; };
+struct Tag { std::string text; int best = 0; float x = 0, y = 0, h = 0; };     // at the left end of its line. best 0: the item level
+
+// The item level, beside the line below the name, which says what kind of item it is. That line is short and centred, so
+// there is room. lines: in reading order. Nothing if the game shows the level itself, as it does with Alt.
+inline std::vector<Tag> levelTag(const std::vector<TextLine>& lines, int level) {
+    const TextLine *name = nullptr, *at = nullptr;
+    for (auto& l : lines) {
+        const auto text = plain(l.text);
+        if (text.empty()) continue;
+        if (text.starts_with("item level")) return {};
+        if (!name) name = &l;
+        // The name can have two lines, which share one box. A second box beside it, such as a rune's, is centred elsewhere.
+        else if (!at && l.y > name->y && (std::abs(l.x - name->x) > .5f || std::abs(l.w - name->w) > .5f) && std::abs(l.x + l.w / 2 - name->x - name->w / 2) < 4) at = &l;
+    }
+    if (!name || level <= 0) return {};
+    if (!at) at = name;
+    return {{"iLvl " + std::to_string(level), 0, at->x - at->h * .3f, at->y, at->h}};
+}
 
 // The game adds modifiers of the same kind up to one line. Its tag names them all, if one of them is chosen: "T1+T4".
 inline std::vector<Tag> tagsFor(const std::vector<TextLine>& lines, const std::vector<TieredMod>& mods, unsigned chosen = kBestTiers) {

@@ -10,7 +10,7 @@ namespace {
 using namespace tip;
 
 struct Options {
-    bool hide = true, tiers = true, outline = false, record = false;
+    bool hide = true, tiers = true, level = true, outline = false, record = false;
     unsigned chosen = kBestTiers;               // which tiers
     bool operator==(const Options&) const = default;
 };
@@ -30,7 +30,7 @@ struct Tooltip final : PluginSDK::Plugin {
         std::ifstream in(file(), std::ios::binary);
         const auto j = json::parse(in, nullptr, false);
         auto get = [&](const char* key, bool& v) { if (j.is_object() && j.contains(key) && j[key].is_boolean()) v = j[key].get<bool>(); };
-        get("hide", opt.hide); get("show_tiers", opt.tiers); get("show_frame", opt.outline); get("write_dumps", opt.record);   // the test versions saved both as "outline" and "record", switched on
+        get("hide", opt.hide); get("show_tiers", opt.tiers); get("show_item_level", opt.level); get("show_frame", opt.outline); get("write_dumps", opt.record);   // the test versions saved both as "outline" and "record", switched on
         if (j.is_object() && j.contains("tiers") && j["tiers"].is_array()) {
             opt.chosen = 0;
             for (auto& t : j["tiers"]) if (t.is_number_integer()) opt.chosen |= tierBit(static_cast<int>(std::clamp<int64_t>(t.get<int64_t>(), 0, 99)));
@@ -49,11 +49,11 @@ struct Tooltip final : PluginSDK::Plugin {
     }
     void SaveSettings() override {
         if (opt == saved || DirectoryPath().empty()) return;
-        json j{{"hide", opt.hide}, {"show_tiers", opt.tiers}, {"show_frame", opt.outline}, {"write_dumps", opt.record}, {"tiers", json::array()}};
+        json j{{"hide", opt.hide}, {"show_tiers", opt.tiers}, {"show_item_level", opt.level}, {"show_frame", opt.outline}, {"write_dumps", opt.record}, {"tiers", json::array()}};
         for (int t = 1; t <= kTierChoices; ++t) if (opt.chosen & tierBit(t)) j["tiers"].push_back(t);
         if (writeFile(file(), j.dump(2))) saved = opt;
     }
-    void apply() { watcher.record = opt.record; watcher.tiers = opt.tiers; watcher.chosen = opt.chosen; }
+    void apply() { watcher.record = opt.record; watcher.tiers = opt.tiers; watcher.level = opt.level; watcher.chosen = opt.chosen; }
 
     void DrawUI() override {
         if (!enabled || !HostCompatible() || !ctx()->ImGuiContext) return;
@@ -75,11 +75,12 @@ struct Tooltip final : PluginSDK::Plugin {
             const Rect told{tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h};
             const bool up = tip.Shown && tip.Rect.ok && tooltipSized(told, static_cast<float>(screen.Width), static_cast<float>(screen.Height));
             if (up) hide(told);
+            auto tag = [&](const Tag& t, const Rect& r) { if (t.best ? opt.tiers : opt.level) tags.push_back({t, r}); };
             // The thread says which element it is. Where it is, and whether it is still there, is read every frame.
             for (auto& f : watcher.found()) {
                 Rect r;
                 if (f.told) {
-                    if (up && opt.tiers && f.id == tip.TooltipElement && f.owner == tip.Element) for (auto& t : f.tags) tags.push_back({t, told});
+                    if (up && f.id == tip.TooltipElement && f.owner == tip.Element) for (auto& t : f.tags) tag(t, told);
                     continue;
                 }
                 // The game keeps old tooltips in place, so it ends when the pointer leaves the item.
@@ -87,7 +88,7 @@ struct Tooltip final : PluginSDK::Plugin {
                 if (!ctx()->Ui.IsVisible(f.id) || !ctx()->Ui.ComputeScreenRect(f.id, r.x, r.y, r.w, r.h) ||
                     !tooltipSized(r, static_cast<float>(screen.Width), static_cast<float>(screen.Height))) continue;
                 hide(r);
-                if (opt.tiers) for (auto& t : f.tags) tags.push_back({t, r});
+                for (auto& t : f.tags) tag(t, r);
             }
             if (const auto f = watcher.window(); f.id && ctx()->Ui.IsVisible(f.id)) cut.push_back(f.rect);
             if (const auto f = watcher.panel(); f.id && ctx()->Ui.IsVisible(f.id) && ctx()->Ui.IsVisible(f.owner)) {
@@ -121,7 +122,7 @@ struct Tooltip final : PluginSDK::Plugin {
             const float size = std::max(10.f, t.h * .58f), pad = size * .18f;
             const auto text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, t.text.c_str());
             const float x = std::max(1.f, r.x + t.x - text.x - 2 * pad - 1), y = r.y + t.y + (t.h - text.y) / 2;
-            const ImU32 color = t.best == 1 ? IM_COL32(255, 205, 70, 255) : t.best == 2 ? IM_COL32(110, 220, 120, 255) : IM_COL32(190, 190, 190, 255);
+            const ImU32 color = t.best == 0 ? IM_COL32(150, 205, 255, 255) : t.best == 1 ? IM_COL32(255, 205, 70, 255) : t.best == 2 ? IM_COL32(110, 220, 120, 255) : IM_COL32(190, 190, 190, 255);
             list->AddRectFilled({x, y - 1}, {x + text.x + 2 * pad, y + text.y + 1}, IM_COL32(15, 15, 15, 235), 3);
             list->AddRect({x, y - 1}, {x + text.x + 2 * pad, y + text.y + 1}, color, 3);
             list->AddText(ImGui::GetFont(), size, {x + pad, y}, color, t.text.c_str());
@@ -151,6 +152,8 @@ struct Tooltip final : PluginSDK::Plugin {
         ImGui::Checkbox("Show the tiers of modifiers", &opt.tiers);
         ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2, grey is every weaker one.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
         if (opt.tiers) drawChoice();
+        ImGui::Checkbox("Show the item level", &opt.level);
+        ImGui::SetItemTooltip("On every item that can have modifiers, below its name and without holding Alt. Not on waystones.");
         ImGui::Checkbox("Show a blue frame around the tooltip", &opt.outline);
         ImGui::SeparatorText("Diagnostics");
         ImGui::Checkbox("Write a dump file when the pointer rests on something", &opt.record);
@@ -164,4 +167,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.9.1","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks the tiers of modifiers.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","1.0.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and shows the tiers of modifiers and the item level.")

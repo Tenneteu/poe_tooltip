@@ -1,8 +1,8 @@
 # Tooltip
 
-A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Prices, badges and the radar beside the tooltip stay visible. It also marks the tiers of an item's modifiers.
+A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Prices, badges and the radar beside the tooltip stay visible. It also marks the tiers of an item's modifiers and shows the item level.
 
-![Simulated demo: prices and radar lines cover an item's tooltip, then the plugin hides them behind it only. Good modifiers get T1 and T2 marks, the settings show a checkbox for each tier and one for all, and the radar disappears behind the Runeshape Combinations panel and a skill gem's tooltip while the prices on the rows stay](docs/tooltip.gif)
+![Simulated demo: prices and radar lines cover an item's tooltip, then the plugin hides them behind it only. Good modifiers get T1 and T2 marks and the item level stands beside the item type, the settings show a checkbox for each tier and one for all, and the radar disappears behind the Runeshape Combinations panel and a skill gem's tooltip while the prices on the rows stay](docs/tooltip.gif)
 
 ## Install
 
@@ -26,12 +26,17 @@ Magic and rare items show the tier beside each modifier on the normal tooltip, w
 - Implicit modifiers, modifiers with only one tier, and waystones get no mark.
 - The game must be in English. The tiers come from the tables that POEFixer installs.
 
+## Item level
+
+Items that can have modifiers show their level beside the item type below the name, for example **iLvl 82**, without holding Alt. This also works on normal, unique and unidentified items, and in every language of the game. Waystones are left out. When the game shows the item level itself, the mark is hidden (English only).
+
 ## Settings
 
 | Setting | At first | What it does |
 | --- | --- | --- |
 | Hide overlays behind tooltips and game windows | on | The places listed above |
 | Show the tiers of modifiers | on | With a checkbox for each of T1 to T9, for T10 and weaker, and for all tiers |
+| Show the item level | on | Beside the item type |
 | Show a blue frame around the tooltip | off | Shows which area is kept clear |
 | Write a dump file | off | For finding errors, see below |
 
