@@ -81,12 +81,12 @@ private:
     std::vector<Node> m_maps;                   // the maps on the Atlas
     std::vector<Rect> m_grids;                  // bags, stash and shops on screen
     uintptr_t m_accepted = 0;                   // the last tooltip that turned out to hold text
-    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0, m_atlasAt = 0, m_mapsAt = 0, m_wellAt = 0, m_runesAt = 0, m_rowSearchAt = 0;
+    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0, m_atlasAt = 0, m_mapsAt = 0, m_wellAt = 0, m_runesAt = 0;
     Found m_runes;                              // what was last published as the panel
     uintptr_t m_runesTitle = 0;                 // its title. The game keeps the panel when it is closed
     bool m_runesOpen = false;
-    int m_rowOffset = -1;                       // where a row holds its tooltip, if not where items do
     std::vector<std::string> m_titles;
+    bool m_told = false;                        // the host says which tooltip is up
     Found m_well;                               // what was last published as the window
     int m_offers = 0;                           // as the host answered
     bool m_gridOpen = false, m_atlasOpen = false, m_dumpedHere = false;
@@ -98,7 +98,7 @@ private:
             const bool ok = guarded(this);
             if (!ok) { ++m_faults; publish({}); setWell({}); setRunes({}); m_names.clear(); forget(); }
             std::unique_lock lock(m_mutex);
-            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen || m_runes.id ? 25 : 90), [&] { return m_stop; })) return;
+            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen || m_told ? 25 : 90), [&] { return m_stop; })) return;
         }
     }
     // The host guards only its own calls into the plugin, not this thread.
@@ -133,13 +133,19 @@ private:
         if (now - m_wellAt > (m_offers < 0 ? 1000u : 300u)) { m_wellAt = now; setWell(findWell(w, h)); }
         findRunes(now, w, h);
         std::vector<Found> found;
-        if (m_gridOpen) {
+        const auto tip = m_ctx->Ui.ReadGameTooltip();
+        m_told = tip.Status >= 0;
+        if (m_told) {
+            // Where it is, the overlay asks in every frame. Here only the tags are made.
+            const Rect r{tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h}, area{tip.ElementRect.x, tip.ElementRect.y, tip.ElementRect.w, tip.ElementRect.h};
+            if (tip.Shown && tip.TooltipElement && tip.Rect.ok && tooltipSized(r, w, h))
+                found = {{tip.TooltipElement, tip.Element, r, area, tiers && tip.ItemEntity ? tags(tip.Element, tip.TooltipElement, r, tip.ItemEntity) : std::vector<Tag>(), true}};
+        } else if (m_gridOpen) {
             // First only what lies at the pointer: a big list elsewhere, such as the passive tree, cannot crowd it out.
             found = follow(walk(24, 4000, &p), px, py, w, h);
             if (found.empty() && now - m_nodesAt > 200) { m_nodes = walk(24, 6000); m_nodesAt = GetTickCount64(); m_elements = static_cast<int>(m_nodes.size()); }
             if (found.empty()) found = follow(m_nodes, px, py, w, h);
-        } else if (!m_runes.id) forget();
-        if (m_runes.id && found.empty() && m_runes.rect.contains(px, py)) found = followRow(p, w, h);
+        } else forget();
         // A map can lie behind an open bag. There only the bag's items count. A closed bag keeps its place, but its root is hidden.
         const bool overGrid = m_ctx->Ui.IsVisible(m_ctx->Ui.GetUiRoot()) && std::any_of(m_grids.begin(), m_grids.end(), [&](auto& r) { return r.contains(px, py); });
         if (m_atlasOpen && found.empty() && !overGrid) found = followMap(px, py, w, h);
@@ -243,34 +249,6 @@ private:
         }
         setRunes({});
     }
-    // The tooltip of the panel's row under the pointer. Rows are wider than items, and may hold it at another place. It is
-    // looked for there only, never used for items, and must lie beside the row and name what the row offers.
-    std::vector<Found> followRow(const POINT& p, float w, float h) {
-        const ReadMemory read = [this](uintptr_t a, void* b, size_t n) { return readMemory(a, b, n); };
-        const float k = h / 1440, px = static_cast<float>(p.x), py = static_cast<float>(p.y);
-        const auto nodes = walk(24, 4000, &p);
-        m_links.learn(nodes, read);
-        std::vector<Node> rows;
-        for (auto& n : nodes) if (n.ok && n.depth > 0 && n.rect.contains(px, py) && n.rect.h <= 160 * k && n.rect.w <= m_runes.rect.w && rows.size() < 16) rows.push_back(n);
-        for (int offset : {Links::tooltip, m_rowOffset}) if (offset >= 0)
-            for (auto& n : rows) if (auto f = check(n, m_links.at(n.id, offset, read), w, h); f.id && !f.rect.contains(px, py)) return {f};
-        const auto now = GetTickCount64();
-        if (rows.empty() || now - m_rowSearchAt < 400) return {};
-        m_rowSearchAt = now;
-        std::string row;
-        for (auto& n : subtree({rows[0].id}, 6, 60)) row += m_ctx->Ui.GetText(n.id) + "\n";
-        for (auto& n : rows) for (int offset = 0; offset < Links::kSize; offset += 8) {
-            const auto id = m_links.at(n.id, offset, read);
-            Rect r;
-            if (!id || std::any_of(nodes.begin(), nodes.end(), [&](auto& o) { return o.id == id; }) || !m_ctx->Ui.IsVisible(id) ||
-                !m_ctx->Ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h) || r.contains(px, py) || r.w < 250 * k || !belongs(r, n.rect, w, h)) continue;
-            const auto parts = subtree({id}, 8, 400);
-            if (std::none_of(parts.begin(), parts.end(), [&](auto& t) { return named(row, m_ctx->Ui.GetText(t.id)); })) continue;
-            m_rowOffset = offset;
-            return {{id, n.id, r, n.rect, {}}};
-        }
-        return {};
-    }
     void setWell(const Found& f) { m_well = f; std::lock_guard lock(m_mutex); m_window = f; }
     // The host says when modifiers are on offer, but not where. The window is the one that holds the item they are for.
     Found findWell(float w, float h) {
@@ -307,16 +285,16 @@ private:
             if (std::none_of(parts.begin(), parts.end(), [&](auto& n) { return !m_ctx->Ui.GetText(n.id).empty(); })) return {};
             m_accepted = id;
         }
-        return {id, owner.id, r, owner.rect, tiers ? tags(owner, id, r) : std::vector<Tag>()};
+        return {id, owner.id, r, owner.rect, tiers ? tags(owner.id, id, r, itemOf(owner.id)) : std::vector<Tag>()};
     }
     // Texts and modifiers are read again a few times a second: the game fills a tooltip after it appears, and items change.
-    std::vector<Tag> tags(const Node& owner, uintptr_t id, const Rect& r) {
+    uintptr_t itemOf(uintptr_t owner) const { uintptr_t e = 0; return readMemory(owner + Links::entity, &e, sizeof(e)) ? e : 0; }
+    std::vector<Tag> tags(uintptr_t owner, uintptr_t id, const Rect& r, uintptr_t entity) {
         const auto now = GetTickCount64();
-        if (m_item.id == id && m_item.owner == owner.id && now - m_item.at < 150) return m_item.tags;
+        if (m_item.id == id && m_item.owner == owner && now - m_item.at < 150) return m_item.tags;
         m_item = {};
-        m_item.id = id; m_item.owner = owner.id; m_item.at = now;
-        uintptr_t entity = 0;
-        if (!readMemory(owner.id + Links::entity, &entity, sizeof(entity)) || entity < 0x10000 || entity >= 0x7fffffff0000 || (entity & 7)) return {};
+        m_item.id = id; m_item.owner = owner; m_item.at = now;
+        if (entity < 0x10000 || entity >= 0x7fffffff0000 || (entity & 7)) return {};
         auto& inventory = m_ctx->Inventory;
         m_item.path = inventory.ReadItemPath(entity);
         if (!m_item.path.starts_with("Metadata/Items/")) return {};
@@ -440,7 +418,10 @@ private:
         for (auto& t : m_item.tags) item["tags"].push_back({{"text", t.text}, {"x", t.x}, {"y", t.y}, {"h", t.h}});
         j["item"] = std::move(item);
         j["well"] = {{"offers", m_offers}, {"id", hex(m_well.id)}, {"rect", box(m_well.rect)}};
-        j["runeshape"] = {{"id", hex(m_runes.id)}, {"title", hex(m_runesTitle)}, {"rect", box(m_runes.rect)}, {"row_offset", m_rowOffset}};
+        j["runeshape"] = {{"id", hex(m_runes.id)}, {"title", hex(m_runesTitle)}, {"rect", box(m_runes.rect)}};
+        const auto tip = ui.ReadGameTooltip();
+        j["game_tooltip"] = {{"supported", tip.Supported}, {"status", tip.Status}, {"kind", static_cast<int>(tip.Kind)}, {"owner", hex(tip.Element)}, {"id", hex(tip.TooltipElement)}, {"entity", hex(tip.ItemEntity)},
+            {"passive", tip.PassiveName}, {"has_rect", tip.Rect.ok}, {"rect", box({tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h})}, {"owner_rect", box({tip.ElementRect.x, tip.ElementRect.y, tip.ElementRect.w, tip.ElementRect.h})}};
         j["drawings"] = json::array();
         for (auto& d : drawings) j["drawings"].push_back({{"name", d.name}, {"viewport", d.viewport}, {"commands", d.commands}, {"vertices", d.vertices}, {"near_pointer", d.nearPointer}});
         // What lies under the pointer, and what each of these elements refers to at the known place.

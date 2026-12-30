@@ -2,6 +2,12 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 0.8.0
+
+- Overlays are hidden behind every tooltip of the game, not only items: skill gems, passives, buffs and buttons as well, and without an open bag. Needs POEFixer 438 or later.
+- Tooltips are found with POEFixer's own new function, so a game patch is less likely to break it.
+- Built with the plugin SDK headers of POEFixer 438.
+
 ## 0.7.0
 
 - You can choose which modifier tiers are shown on tooltips: any of T1 to T9, T10 and weaker, or all. T1 and T2 stay the default.

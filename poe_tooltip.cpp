@@ -65,17 +65,28 @@ struct Tooltip final : PluginSDK::Plugin {
         POINT p{};
         if (g.IsInGame() && g.IsForeground() && !g.IsMenuVisible() && Watcher::pointer(g.GetGameWindow(), p)) {
             const auto screen = g.GetScreenSize();
+            auto hide = [&](const Rect& r) {
+                cut.push_back(r);
+                if (opt.outline)
+                    ImGui::GetForegroundDrawList()->AddRect({r.x - 3, r.y - 3}, {r.right() + 3, r.bottom() + 3}, IM_COL32(80, 170, 255, 255), 0, 2);
+            };
+            const auto tip = ctx()->Ui.ReadGameTooltip();
+            const Rect told{tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h};
+            const bool up = tip.Shown && tip.Rect.ok && tooltipSized(told, static_cast<float>(screen.Width), static_cast<float>(screen.Height));
+            if (up) hide(told);
             // The thread says which element it is. Where it is, and whether it is still there, is read every frame.
             for (auto& f : watcher.found()) {
                 Rect r;
+                if (f.told) {
+                    if (up && opt.tiers && f.id == tip.TooltipElement && f.owner == tip.Element) for (auto& t : f.tags) tags.push_back({t, told});
+                    continue;
+                }
                 // The game keeps old tooltips in place, so it ends when the pointer leaves the item.
                 if (!f.area.contains(static_cast<float>(p.x), static_cast<float>(p.y))) continue;
                 if (!ctx()->Ui.IsVisible(f.id) || !ctx()->Ui.ComputeScreenRect(f.id, r.x, r.y, r.w, r.h) ||
                     !tooltipSized(r, static_cast<float>(screen.Width), static_cast<float>(screen.Height))) continue;
-                cut.push_back(r);
+                hide(r);
                 if (opt.tiers) for (auto& t : f.tags) tags.push_back({t, r});
-                if (opt.outline)
-                    ImGui::GetForegroundDrawList()->AddRect({r.x - 3, r.y - 3}, {r.right() + 3, r.bottom() + 3}, IM_COL32(80, 170, 255, 255), 0, 2);
             }
             if (const auto f = watcher.window(); f.id && ctx()->Ui.IsVisible(f.id)) cut.push_back(f.rect);
             if (const auto f = watcher.panel(); f.id && ctx()->Ui.IsVisible(f.id) && ctx()->Ui.IsVisible(f.owner)) behind.push_back(f.rect);
@@ -128,7 +139,7 @@ struct Tooltip final : PluginSDK::Plugin {
     void DrawSettings() override {
         if (!HostCompatible() || !ctx()->ImGuiContext) return;
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
-        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for items while a bag, stash or shop is open, and for maps on the Atlas. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel the radar is hidden, and the prices and weights on its rows stay.");
+        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for all tooltips of the game (items, skill gems, passives, buttons) and for maps on the Atlas. Before POEFixer 438 only for items while a bag, stash or shop is open. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel the radar is hidden, and the prices and weights on its rows stay.");
         ImGui::Checkbox("Hide overlays behind tooltips and game windows", &opt.hide);
         ImGui::Checkbox("Show the tiers of modifiers", &opt.tiers);
         ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2, grey is every weaker one.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
@@ -146,4 +157,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.7.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks the tiers of modifiers.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.8.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks the tiers of modifiers.")

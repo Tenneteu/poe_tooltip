@@ -68,13 +68,12 @@ static int finderTests() {
     for (size_t i = 0; i < book.size(); ++i) book[i].depth = static_cast<int>(i);
     CHECK(panelAround(book, 4, W, H).id == 3 && panelAround(book, 4, W, H).owner == 5);
     book[2].rect = book[3].rect = {}; CHECK(panelAround(book, 4, W, H).id == 2);
-    CHECK(named("1x Thaumaturgic Flux (Level 19)", "Thaumaturgic Flux") && !named("Skill Level 20: Grim Pillars", "Buff") && !named("Skill Level 20: Grim Pillars", "20"));
     std::cout << "PASS - rules for tooltips and windows\n";
     return 0;
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, rowPlace{1000};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, told{-9};
 const char* const itemPath = "Metadata/Items/Rings/FourRing1";
 const char* const modId = "IncreasedLife8";
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
@@ -149,6 +148,15 @@ HostAbi host(void* imgui) {
         if (offers > 0 && cb) { UnveilOptionAbi o{}; o.size_bytes = sizeof(o); o.item_entity = wellEntity; cb(&o, u); }
         return offers;
     };
+    // -9: a host that does not know. 1: a skill gem of the Runeshape panel, 2: the item, 3: known, but without a place yet.
+    h.get_game_tooltip = [](GameTooltipAbi* o) -> int32_t {
+        if (told < 1) return told == -9 ? -1 : told.load();
+        const uint32_t size = o->size_bytes; *o = {}; o->size_bytes = size;
+        o->kind = told == 2 ? PSDK_TOOLTIP_ITEM : PSDK_TOOLTIP_OTHER; o->flags = told == 3 ? 0 : PSDK_TOOLTIP_HAS_RECT | PSDK_TOOLTIP_HAS_OWNER_RECT;
+        o->owner_element = told == 2 ? tile : runeRow; o->tooltip_element = told == 2 ? tipId : gem; o->item_entity = told == 2 ? item : 0;
+        rect(o->tooltip_element, &o->x, &o->y, &o->w, &o->h); rect(o->owner_element, &o->owner_x, &o->owner_y, &o->owner_w, &o->owner_h);
+        return 1;
+    };
     h.atlas.get_panel = [] { return atlas == 0 ? uintptr_t(0) : atlas == 2 ? hidden : panel; };
     h.atlas.enumerate_nodes = [](int32_t, PsdkAtlasNodeVisitorFn cb, void* u) { for (auto id : {map1, map2}) { AtlasNodeAbi n{}; n.ui_addr = id; cb(&n, u); } };
     h.atlas.get_node_name = [](uintptr_t a, char* b, int32_t n) -> int32_t { strcpy_s(b, n, a == map1 ? "Treacherous Dig Site" : "Augury"); return static_cast<int32_t>(strlen(b)); };
@@ -159,7 +167,6 @@ HostAbi host(void* imgui) {
         words[1] = base;
         if (base == tile) { words[0x100 + 1] = neighbour; words[offset / 8] = tipId; words[0x4E0 / 8] = item; words[0x100 + offset / 8] = stale; }
         if (base == root) words[1512 / 8] = hint;
-        if (base == runeRow) words[rowPlace / 8] = gem;
         if (base == slot && wellItem) words[0x4E0 / 8] = wellEntity;
         memcpy(b, reinterpret_cast<char*>(words.data()) + (a - base), n);
         return 1;
@@ -298,8 +305,8 @@ static int pluginTests() {
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.window().id);
         mock::grid = 1; mock::offers = 0; mock::wellItem = 1;
     }
-    for (int place : {1432, 1000}) {   // Runeshape Combinations: the foreground layer, where prices are, stays. Then a row's tooltip.
-        mock::grid = 0; mock::pointerX = 700; mock::rowPlace = place;
+    {   // Runeshape Combinations: the foreground layer, where prices are, stays.
+        mock::grid = 0; mock::pointerX = 700;
         auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         HostAbi h2 = mock::host(c);
         Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
@@ -309,11 +316,29 @@ static int pluginTests() {
         mock::runes = 1; CHECK(until([&] { return inside() == 2; }) && !lit(225, 270) && !lit(335, 270) && lit(275, 270) && lit(415, 270) && beside() == 8 && p.watcher.found().empty());
         mock::runes = 0; draw(p); CHECK(inside() == 4); CHECK(until([&] { return !p.watcher.panel().id; }));
         const auto from = GetTickCount64(); mock::runes = 1; CHECK(until([&] { return inside() == 2; }) && GetTickCount64() - from < 600);     // known by now
-        mock::pointerX = 300; CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].id == mock::gem; }) && p.holes == 1 && inside() == 2);
-        mock::pointerX = 700; draw(p); CHECK(p.holes == 0 && inside() == 2);
         p.opt.hide = false; draw(p); CHECK(inside() == 4);
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.panel().id);
         mock::grid = 1; mock::runes = 0;
+    }
+    {   // The host says which tooltip is up: no bag open, any pointer, gone in the same frame.
+        mock::grid = 0; mock::pointerX = 700; mock::told = 0;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        p.opt = {}; p.apply();
+        auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
+        draw(p); CHECK(inside() == 4);
+        mock::told = 2; draw(p); CHECK(inside() == 0 && beside() == 8 && p.holes == 1);
+        CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].told && f[0].tags.size() == 1; }));
+        draw(p); bool tag = false; for (float x = 201; x < 221; x += 1) for (float y = 210; y < 240; y += 2) tag |= lit(x, y);
+        CHECK(tag && p.holes == 1);
+        mock::told = 0; draw(p); CHECK(inside() == 4 && p.holes == 0);
+        mock::told = 1; draw(p); CHECK(p.holes == 1 && inside() == 4);
+        mock::told = 3; draw(p); CHECK(p.holes == 0);
+        mock::told = 0; mock::grid = 1; mock::pointerX = 550; for (int i = 0; i < 60; ++i) { draw(p); Sleep(10); CHECK(inside() == 4 || i < 10); }   // its "nothing" counts, whatever the item holds
+        const int before = p.watcher.written(); p.watcher.dumpIn(0); CHECK(until([&] { return p.watcher.written() > before; }));
+        mock::told = -1; CHECK(until([&] { return inside() == 0; }));       // unreadable: found the old way
+        p.OnDisable(); ImGui::DestroyContext(c); mock::told = -9;
     }
     Tooltip old; HostAbi oldHost = h; oldHost.size_bytes = 16;
     PluginSDK_AttachHost(&old, &oldHost, ""); old.OnEnable(true); old.DrawUI(); old.DrawSettings(); old.OnDisable();
@@ -323,9 +348,9 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.7.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.8.0");
     FreeLibrary(dll);
-    std::cout << "PASS - hiding, Atlas, Well of Souls, Runeshape Combinations, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
+    std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
 }
 int main() { return tierTests() || finderTests() || pluginTests(); }

@@ -1,14 +1,14 @@
 param([string]$Sdk)
 $ErrorActionPreference='Stop'
 $name='poe_tooltip'
-$revision='f7c4e21a0ea602aba08c5a88e21d1115d59b911d'
+$revision='2914c21cf10f17317e5b867acb28a48867c6af73'
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$vs) {throw 'MSVC x64 is required'}
 $dev=Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
 $dir=New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("$name-"+[guid]::NewGuid()))
 if (!$Sdk) {
     Invoke-WebRequest "https://codeload.github.com/POEFixer/ExamplePlugin/zip/$revision" -OutFile "$dir\sdk.zip" -UseBasicParsing
-    if ((Get-FileHash "$dir\sdk.zip").Hash -ne 'D350F8155BE8E2BC4A00901D686BEE32A0FD15B9E6FFD273CF1AEAFBB7A81144') {throw 'SDK archive hash changed'}
+    if ((Get-FileHash "$dir\sdk.zip").Hash -ne '21486547359B369E30040C73BB5A505A6CE65CDFB0F918529A95A198916922AE') {throw 'SDK archive hash changed'}
     Expand-Archive "$dir\sdk.zip" "$dir\sdk-source"
     $Sdk="$dir\sdk-source\ExamplePlugin-$revision\POEFixer"
 }

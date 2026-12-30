@@ -1,5 +1,7 @@
 // The rules for finding the tooltip of the element under the pointer.
 //
+// POEFixer 438 and later say which tooltip is up. What follows about items is for older ones.
+//
 // The game keeps tooltips outside the visible interface tree. The hovered element holds the address of its own tooltip
 // at a fixed place. Elements that are not hovered keep their last tooltip, still marked as visible, so only the
 // hovered one may be asked, and only within its own memory: the next item can follow directly behind it.
@@ -28,6 +30,7 @@ struct Found {
     uintptr_t id = 0, owner = 0;    // the tooltip, and the element it belongs to
     Rect rect, area;                // where they are
     std::vector<Tag> tags;          // relative to the tooltip
+    bool told = false;              // by the host, which is asked again in every frame
 };
 // k: 1 at a screen height of 1440.
 inline bool tooltipSized(const Rect& r, float screenW, float screenH) {
@@ -113,9 +116,6 @@ inline Found panelAround(const std::vector<Node>& nodes, int title, float screen
     }
     return best.id ? best : high;
 }
-// Whether a tooltip's text is the name of what a row offers: the row reads "Skill Level 20: Name" or "1x Name (Level 19)".
-inline bool named(const std::string& row, const std::string& text) { return text.size() >= 4 && mentions(row, text); }
-
 using ReadMemory = std::function<bool(uintptr_t, void*, size_t)>;
 class Links {
 public:
