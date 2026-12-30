@@ -2,6 +2,10 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 1.0.1
+
+- The Atlas overlay is now hidden behind every window that you open on the Atlas, whatever its size and place. This includes the game's Bookmarks and Doryani's Science.
+
 ## 1.0.0
 
 - New option "Show the item level": tooltips show it beside the item type, for example "iLvl 82", without holding Alt. It is on at first and also works on normal, unique and unidentified items. Waystones are left out.

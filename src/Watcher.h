@@ -263,10 +263,12 @@ private:
             std::erase_if(left, [&](auto& f) { return !shown(f.id); });
             setLarge(left);
         }
-        if (now - m_largeAt < 300) return;
+        if (now - m_largeAt < (m_atlasOpen ? 150u : 300u)) return;
         m_largeAt = now;
         const auto nodes = walk(24, 6000);
-        auto panels = panelsIn(nodes, [&](size_t i) { return m_ctx->Ui.GetText(nodes[i].id); }, w, h);
+        const auto textOf = [&](size_t i) { return m_ctx->Ui.GetText(nodes[i].id); };
+        auto panels = panelsIn(nodes, textOf, w, h);
+        if (m_atlasOpen) for (auto& f : atlasWindowsIn(nodes, textOf, w, h)) panels.push_back(f);
         // Runeshape Combinations has its own rule, which knows how far that panel is drawn.
         if (m_runes.id) for (auto i = static_cast<int>(nodes.size()) - 1; i >= 0; --i) if (nodes[i].id == m_runes.id)
             for (int a = i; a >= 0; a = nodes[a].parent) std::erase_if(panels, [&](auto& f) { return f.id == nodes[a].id; });

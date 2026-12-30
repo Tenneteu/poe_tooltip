@@ -95,6 +95,23 @@ static int finderTests() {
     std::vector<Node> bag{node(1, {2552.6f, 0, 887.4f, H}), node(2, {2552.6f, 0, 887.4f, H}, "", 0)}; bag[1].depth = 1;
     CHECK(panelsIn(bag, [](size_t) { return std::string("Inventory"); }, W, H).empty());
     CHECK(panels({{0, {526, 104.4f, 1507.5f, 1230.8f}, "", "Reserve Troops"}}, 2560) == Ids{2});                             // a smaller screen
+    // Windows on the Atlas, among what always lies there. Sizes from the dump files, the two windows from screenshots.
+    auto onAtlas = [&](std::vector<Part> parts) {
+        const std::vector<Part> always{{0, {0, 0, W, H}, "WorldScreen", ""}, {1, {0, 0, 4300, 1800}, "map_control", ""}, {2, {500, 500, 400, 300}, "", "Map"}, {1, {1233.9f, 0, 972, 108}, "header", ""}, {1, {0, 0, W, H}, "vignette", ""},
+            {1, {3187.8f, 0, 887.4f, 1440}, "quest_selector", ""}, {6, {3287.7f, 27, 102.6f, 35}, "", "Quests"}, {1, {0, 180, 72, 450}, "", ""}, {8, {-504, 324, 522, 576}, "", "Masters"}, {1, {0, 86, 58, 84}, "favourite_pins_container_frame", ""},
+            {1, {1473.5f, 1239.3f, 492.7f, 176.2f}, "", "Troops"}, {0, {0, 471.6f, 936, 576}, "chat_box", "Hello"}, {0, leftSide, "", ""}};
+        parts.insert(parts.begin(), always.begin(), always.end());
+        std::vector<Node> n{node(1, {0, 0, W, H})};
+        for (auto& p : parts) { n.push_back(node(n.size() + 1, p.r, p.name, p.parent)); n.back().depth = n[p.parent].depth + 1; }
+        return atlasWindowsIn(n, [&](size_t i) { return std::string(i ? parts[i - 1].text : ""); }, W, H);
+    };
+    CHECK(onAtlas({}).empty());
+    auto a = onAtlas({{10, {0, 90, 790, 500}, "", ""}, {14, {316, 110, 156, 30}, "", "Bookmarks"}});           // new ones start at 14
+    CHECK(a.size() == 1 && a[0].id == 15 && a[0].rect.y == 90 && a[0].rect.bottom() == 590 && a[0].rect.right() == 790);
+    a = onAtlas({{8, {0, 324, .9f, .9f}, "", ""}, {14, {0, 324, 800, 690}, "", ""}, {15, {276, 290, 250, 30}, "", "Doryani's Science"}, {15, {800, 345, 95, 85}, "", ""}, {15, {300, 324, 400, 2000}, "", ""}});
+    CHECK(a.size() == 1 && a[0].rect.x == 0 && a[0].rect.y == 290 && a[0].rect.right() == 895);                 // with its header and tabs
+    CHECK(onAtlas({{1, {1187, 422, 630, 996}, "", ""}, {14, {1400, 440, 170, 55}, "", "Frozen Lake"}, {14, {1500, 529, 0, 0}, "conquerors_faction", ""}}).empty());    // a map's box
+    CHECK(onAtlas({{0, {0, 0, 887.4f, 1440}, "", "Stash"}, {14, {19, 119, 849, 933}, "stash_control", ""}}).empty() && onAtlas({{1, {900, 300, 800, 700}, "", ""}}).empty());
     std::cout << "PASS - rules for tooltips and windows\n";
     return 0;
 }
@@ -120,7 +137,7 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
     case runePanel: return set(200, 200, 300, 150);
-    case castleList: return set(0, 0, 370, 600);
+    case castleList: return castles == 2 ? set(0, 40, 330, 210) : set(0, 0, 370, 600);
     case castle: return set(10, 80, 200, 20);
     case runeTitle: return set(300, 205, 100, 15);
     case runeRow: return set(210, 250, 280, 40);
@@ -390,6 +407,10 @@ static int pluginTests() {
         mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0;
         CHECK(until([&] { return inside() == 3; }));
         p.opt.hide = false; draw(p); CHECK(inside() == 4);
+        // A small window: only on the Atlas.
+        p.opt.hide = true; mock::castles = 2; mock::pointerX = 620; for (int i = 0; i < 60; ++i) { draw(p); Sleep(10); } CHECK(lit(225, 150) && p.watcher.panels().empty());
+        mock::atlas = 1; CHECK(until([&] { return !lit(225, 150); }) && lit(225, 270) && lit(275, 150) && lit(335, 150));
+        mock::atlas = 0; CHECK(until([&] { return lit(225, 150); }));
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(p.watcher.panels().empty());
         mock::grid = 1; mock::castles = 0;
     }
@@ -421,7 +442,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.0.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.0.1");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

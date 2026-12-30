@@ -117,6 +117,11 @@ inline Found panelAround(const std::vector<Node>& nodes, int title, float screen
     return best.id ? best : high;
 }
 
+// Tooltips have a rule of their own, and on items other plugins put marks.
+inline bool notAPanel(const std::string& name) {
+    static const char* const names[] = {"stash_control", "container_layout", "TabContainer", "NPCBuyWindow", "GenericItemContainer", "chat_box", "PopupManager", "HUD", "notification_display"};
+    return std::any_of(std::begin(names), std::end(names), [&](auto* s) { return name == s; });
+}
 // The large panels of the game that are open, by their shape: at the left or right edge and about as high as the screen,
 // or in the middle of the space that such panels leave free. Only the outermost element of each, and only with a text in
 // it, because the game keeps an empty one on screen all the time. Bags, stashes and shops are left out: other plugins
@@ -131,14 +136,13 @@ inline std::vector<Found> panelsIn(const std::vector<Node>& nodes, const std::fu
         for (float free : {screenW, screenW - side, screenW + side}) if (std::abs(middle - free / 2) < screenW * .01f) return true;
         return false;
     };
-    static const char* const others[] = {"stash_control", "container_layout", "TabContainer", "NPCBuyWindow", "GenericItemContainer", "chat_box", "PopupManager", "HUD", "notification_display"};
     std::vector<Found> out;
     std::vector<int> in(nodes.size(), -1);          // which panel an element belongs to
     std::vector<char> text, other;
     for (size_t i = 0; i < nodes.size(); ++i) {
         auto& n = nodes[i];
         if (n.parent >= 0) in[i] = in[n.parent];
-        const bool named = std::any_of(std::begin(others), std::end(others), [&](auto* s) { return n.name == s; });
+        const bool named = notAPanel(n.name);
         if (in[i] == -1 && (named || (n.depth == 0 && n.ok && shaped(n.rect)))) in[i] = -2;     // nothing in it counts. The bag is a root of its own
         if (in[i] == -1 && n.depth > 0 && n.ok && shaped(n.rect)) {
             in[i] = static_cast<int>(out.size());
@@ -154,6 +158,65 @@ inline std::vector<Found> panelsIn(const std::vector<Node>& nodes, const std::fu
     std::vector<Found> panels;
     for (size_t i = 0; i < out.size(); ++i) if (text[i] && !other[i]) panels.push_back(out[i]);
     return panels;
+}
+// Every window that is open on the Atlas, whatever its size and place. The Atlas itself is known, and what always lies on
+// it is small or as large as the screen, so an element of a window's size with a text in it is a window. Some windows
+// hang on an element without a size, then their contents tell. Same arguments as above.
+inline std::vector<Found> atlasWindowsIn(const std::vector<Node>& nodes, const std::function<std::string(size_t)>& textOf, float screenW, float screenH) {
+    const float k = screenH / 1440;
+    auto onScreen = [&](const Rect& r) {
+        const float l = std::max(r.x, 0.f), t = std::max(r.y, 0.f);
+        return Rect{l, t, std::max(0.f, std::min(r.right(), screenW) - l), std::max(0.f, std::min(r.bottom(), screenH) - t)};
+    };
+    auto shaped = [&](const Rect& r) {
+        const auto s = onScreen(r);
+        return s.w >= 300 * k && s.h >= 200 * k && s.w * s.h > r.w * r.h * .6f && r.w < screenW * .85f && (r.h < screenH * .95f || r.w < 1000 * k);
+    };
+    auto join = [](const Rect& a, const Rect& b) {
+        if (a.w <= 0) return b;
+        const float x = std::min(a.x, b.x), y = std::min(a.y, b.y);
+        return Rect{x, y, std::max(a.right(), b.right()) - x, std::max(a.bottom(), b.bottom()) - y};
+    };
+    std::vector<Found> out;
+    std::vector<char> done(nodes.size()), in(nodes.size());
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        auto& n = nodes[i];
+        if (n.parent >= 0 && done[n.parent]) { done[i] = 1; continue; }
+        // The bag is a root of its own.
+        if (notAPanel(n.name) || n.name == "map_control" || (n.depth == 0 && n.ok && n.rect.w < screenW * .9f)) { done[i] = 1; continue; }
+        const bool sized = n.ok && n.rect.w > 4 && n.rect.h > 4;
+        if (n.depth == 0 || (sized && !shaped(n.rect))) continue;
+        std::fill(in.begin(), in.end(), char(0));
+        in[i] = 1;
+        Rect area = sized ? n.rect : Rect{};
+        bool box = false, item = false;
+        for (size_t c = i + 1; c < nodes.size(); ++c) {
+            auto& child = nodes[c];
+            if (child.parent < 0 || !in[child.parent]) continue;
+            in[c] = 1;
+            item |= notAPanel(child.name);
+            box |= child.name == "conquerors_faction" || child.name == "tower_mod_text_scrollable_frame";
+            if (!sized && child.ok && child.rect.w > 4 && child.rect.h > 4) if (const auto s = onScreen(child.rect); s.w > 0 && s.h > 0) area = join(area, s);
+        }
+        // The box with a map's details stays marked as visible after it is gone. It is found by the map under the pointer.
+        if (item || box) { done[i] = n.depth > 1 || item; continue; }
+        if (!shaped(area)) continue;
+        bool text = false;
+        Rect all = area;
+        for (size_t c = i; c < nodes.size(); ++c) {
+            auto& r = nodes[c].rect;
+            if (!in[c] || !nodes[c].ok) continue;
+            if (!text && area.contains(r.x + r.w / 2, r.y + r.h / 2)) text = !textOf(c).empty();
+            // A header and tabs reach out of the window. What reaches further is a list that is cut off, or something else.
+            const float reach = 130 * k;
+            if (r.w > 4 && r.h > 4 && r.x > area.x - reach && r.y > area.y - reach && r.right() < area.right() + reach && r.bottom() < area.bottom() + reach) all = join(all, r);
+        }
+        if (!text) continue;
+        done[i] = 1;
+        Found f; f.id = n.id; f.rect = onScreen(all);
+        out.push_back(f);
+    }
+    return out;
 }
 // The rows of the panel nodes[i].id == panel: as wide as a list in it, and as high as a line with icons.
 inline std::vector<uintptr_t> rowsIn(const std::vector<Node>& nodes, const Found& panel, float screenH) {
