@@ -155,6 +155,18 @@ inline std::vector<Found> panelsIn(const std::vector<Node>& nodes, const std::fu
     for (size_t i = 0; i < out.size(); ++i) if (text[i] && !other[i]) panels.push_back(out[i]);
     return panels;
 }
+// The rows of the panel nodes[i].id == panel: as wide as a list in it, and as high as a line with icons.
+inline std::vector<uintptr_t> rowsIn(const std::vector<Node>& nodes, const Found& panel, float screenH) {
+    const float k = screenH / 1440;
+    std::vector<uintptr_t> out;
+    std::vector<char> in(nodes.size());
+    for (size_t i = 0; i < nodes.size() && out.size() < 200; ++i) {
+        auto& n = nodes[i];
+        in[i] = n.id == panel.id || (n.parent >= 0 && in[n.parent]);
+        if (in[i] && n.ok && n.rect.w >= panel.rect.w * .5f && n.rect.w <= panel.rect.w && n.rect.h >= 25 * k && n.rect.h <= 120 * k) out.push_back(n.id);
+    }
+    return out;
+}
 using ReadMemory = std::function<bool(uintptr_t, void*, size_t)>;
 class Links {
 public:

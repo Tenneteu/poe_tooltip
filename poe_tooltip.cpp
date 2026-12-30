@@ -60,7 +60,8 @@ struct Tooltip final : PluginSDK::Plugin {
         auto* imgui = static_cast<ImGuiContext*>(ctx()->ImGuiContext);
         ImGui::SetCurrentContext(imgui);
         auto& g = ctx()->Game;
-        std::vector<Rect> cut, behind;
+        std::vector<Rect> cut;
+        std::vector<Behind> behind;
         std::vector<std::pair<Tag, Rect>> tags;
         POINT p{};
         if (g.IsInGame() && g.IsForeground() && !g.IsMenuVisible() && Watcher::pointer(g.GetGameWindow(), p)) {
@@ -89,8 +90,13 @@ struct Tooltip final : PluginSDK::Plugin {
                 if (opt.tiers) for (auto& t : f.tags) tags.push_back({t, r});
             }
             if (const auto f = watcher.window(); f.id && ctx()->Ui.IsVisible(f.id)) cut.push_back(f.rect);
-            if (const auto f = watcher.panel(); f.id && ctx()->Ui.IsVisible(f.id) && ctx()->Ui.IsVisible(f.owner)) behind.push_back(f.rect);
-            for (auto& f : watcher.panels()) if (ctx()->Ui.IsVisible(f.id)) behind.push_back(f.rect);
+            if (const auto f = watcher.panel(); f.id && ctx()->Ui.IsVisible(f.id) && ctx()->Ui.IsVisible(f.owner)) {
+                Behind b{f.rect, {}};
+                // Read in every frame, because the list can be scrolled.
+                for (auto& r : ctx()->Ui.ComputeScreenRects(watcher.rows())) if (r.ok) b.rows.push_back({r.x, r.y, r.w, r.h});
+                behind.push_back(std::move(b));
+            }
+            for (auto& f : watcher.panels()) if (ctx()->Ui.IsVisible(f.id)) behind.push_back({f.rect, {}});
         }
         mask.keep = drawTags(tags);
         holes = static_cast<int>(cut.size());
@@ -140,7 +146,7 @@ struct Tooltip final : PluginSDK::Plugin {
     void DrawSettings() override {
         if (!HostCompatible() || !ctx()->ImGuiContext) return;
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
-        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for all tooltips of the game (items, skill gems, passives, buttons) and for maps on the Atlas. Before POEFixer 438 only for items while a bag, stash or shop is open. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel, the castle list and other large panels the radar and the Atlas overlay are hidden, and prices stay. Bags, stashes and shops are left as they are.");
+        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for all tooltips of the game (items, skill gems, passives, buttons) and for maps on the Atlas. Before POEFixer 438 only for items while a bag, stash or shop is open. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel, the castle list and other large panels the radar and the Atlas overlay are hidden. Prices stay, and so do the windows of other plugins. Bags, stashes and shops are left as they are.");
         ImGui::Checkbox("Hide overlays behind tooltips and game windows", &opt.hide);
         ImGui::Checkbox("Show the tiers of modifiers", &opt.tiers);
         ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2, grey is every weaker one.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
@@ -158,4 +164,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.9.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks the tiers of modifiers.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.9.1","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks the tiers of modifiers.")

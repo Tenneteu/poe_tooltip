@@ -95,7 +95,7 @@ static int finderTests() {
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, told{-9}, castles{0};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, told{-9}, castles{0}, marks{0};
 const char* const itemPath = "Metadata/Items/Rings/FourRing1";
 const char* const modId = "IncreasedLife8";
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
@@ -218,6 +218,20 @@ static int pluginTests() {
         ImGui::GetForegroundDrawList()->AddRectFilled({260, 100}, {290, 500}, ~0u);
         p.DrawUI();
         ImGui::SetNextWindowPos({310, 100}); ImGui::SetNextWindowSize({50, 400});
+        if (mock::marks) {      // a plugin that marks a row in the background layer, with the radar before and after it
+            auto* b = ImGui::GetBackgroundDrawList();
+            b->AddLine({365, 210}, {395, 340}, ~0u, 3);
+            b->AddRectFilled({209, 249}, {491, 291}, IM_COL32(60, 220, 105, 28), 5);
+            b->AddRect({209, 249}, {491, 291}, ~0u, 5, 0, 2.2f);
+            b->AddRectFilled({494, 250}, {560, 290}, IM_COL32(16, 44, 24, 240), 6);
+            b->AddText({496, 262}, ~0u, "0.94");
+            b->AddRectFilled({440, 300}, {480, 330}, ~0u, 4);       // a label of the radar
+            b->AddLine({440, 255}, {480, 285}, ~0u, 3);             // and its line, over the row
+            ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize({800, 600});
+            ImGui::Begin("whole", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+            ImGui::GetWindowDrawList()->AddRectFilled({445, 205}, {475, 235}, ~0u); ImGui::End();
+            ImGui::SetNextWindowPos({310, 100}); ImGui::SetNextWindowSize({50, 400});
+        }
         ImGui::Begin("other", nullptr, ImGuiWindowFlags_NoDecoration); ImGui::End();
         ImGui::GetForegroundDrawList()->AddRectFilled({400, 100}, {430, 500}, ~0u);        // drawn after this plugin
         if (mock::menu) { ImGui::Begin("menu"); p.DrawSettings(); ImGui::End(); }
@@ -338,9 +352,15 @@ static int pluginTests() {
         p.opt = {}; p.apply();
         auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
         for (int i = 0; i < 30; ++i) { draw(p); Sleep(10); CHECK(inside() == 4); }
-        mock::runes = 1; CHECK(until([&] { return inside() == 2; }) && !lit(225, 270) && !lit(335, 270) && lit(275, 270) && lit(415, 270) && beside() == 8 && p.watcher.found().empty());
+        mock::runes = 1; CHECK(until([&] { return inside() == 3; }) && !lit(225, 270) && lit(335, 270) && lit(275, 270) && lit(415, 270) && beside() == 8 && p.watcher.found().empty());
         mock::runes = 0; draw(p); CHECK(inside() == 4); CHECK(until([&] { return !p.watcher.panel().id; }));
-        const auto from = GetTickCount64(); mock::runes = 1; CHECK(until([&] { return inside() == 2; }) && GetTickCount64() - from < 600);     // known by now
+        const auto from = GetTickCount64(); mock::runes = 1; CHECK(until([&] { return inside() == 3; }) && GetTickCount64() - from < 600);     // known by now
+        // What marks a row stays, with its text. The radar goes, whether it was drawn before or after it.
+        mock::marks = 1; draw(p);
+        CHECK(lit(380, 249) && lit(300, 291)); CHECK(lit(497, 255) && lit(530, 270)); CHECK(!lit(225, 230)); CHECK(!lit(368, 224)); CHECK(!lit(460, 315)); CHECK(!lit(460, 220));
+        size_t shapes = 0; for (auto* dl : ImGui::GetDrawData()->CmdLists) if (!strcmp(dl->_OwnerName, "##Background")) for (auto& c : dl->CmdBuffer) shapes += c.ClipRect.x >= 200 && c.ClipRect.z <= 500 && c.ClipRect.y >= 200 && c.ClipRect.w <= 350;
+        CHECK(shapes == 1);                                         // the marks in one piece, and nothing after them
+        mock::marks = 0;
         p.opt.hide = false; draw(p); CHECK(inside() == 4);
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.panel().id);
         mock::grid = 1; mock::runes = 0;
@@ -353,11 +373,11 @@ static int pluginTests() {
         p.opt = {}; p.apply();
         auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
         for (int i = 0; i < 50; ++i) { draw(p); Sleep(10); CHECK(inside() == 4 && beside() == 8 && p.watcher.panels().empty()); }
-        mock::castles = 1; CHECK(until([&] { return inside() == 2; }) && beside() == 4 && lit(275, 150) && lit(415, 450) && !lit(225, 450) && !lit(335, 150));
+        mock::castles = 1; CHECK(until([&] { return inside() == 3; }) && beside() == 6 && lit(275, 150) && lit(415, 450) && !lit(225, 450) && lit(335, 150));
         mock::castles = 0; draw(p); CHECK(inside() == 4 && beside() == 8); CHECK(until([&] { return p.watcher.panels().empty(); }));
-        mock::castles = 1; CHECK(until([&] { return inside() == 2; }));
+        mock::castles = 1; CHECK(until([&] { return inside() == 3; }));
         mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0;
-        CHECK(until([&] { return inside() == 2; }));
+        CHECK(until([&] { return inside() == 3; }));
         p.opt.hide = false; draw(p); CHECK(inside() == 4);
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(p.watcher.panels().empty());
         mock::grid = 1; mock::castles = 0;
@@ -390,7 +410,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.9.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.9.1");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

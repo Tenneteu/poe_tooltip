@@ -2,6 +2,11 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 0.9.1
+
+- Windows of other plugins stay visible over the game's panels, for example the Expedition Planner beside Runeshape Combinations. Only the radar, the Atlas overlay and other drawings of the game world are hidden there.
+- Marks that a plugin puts on the rows of Runeshape Combinations stay as well, such as Expedition Planner's prices and its BEST label.
+
 ## 0.9.0
 
 - The Atlas overlay and the radar no longer cover the castle list. Beside the list they stay.

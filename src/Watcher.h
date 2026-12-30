@@ -44,7 +44,7 @@ public:
         m_wake.notify_all();
         if (m_thread.joinable()) m_thread.join();
         std::lock_guard lock(m_mutex);
-        m_found.clear(); m_window = {}; m_panel = {}; m_panels.clear();
+        m_found.clear(); m_window = {}; m_panel = {}; m_rows.clear(); m_panels.clear();
     }
     bool running() const { return m_thread.joinable(); }
     std::vector<Found> found() const { std::lock_guard lock(m_mutex); return m_found; }
@@ -52,6 +52,7 @@ public:
     Found window() const { std::lock_guard lock(m_mutex); return m_window; }
     // The Runeshape Combinations panel while it is open, id 0 otherwise.
     Found panel() const { std::lock_guard lock(m_mutex); return m_panel; }
+    std::vector<uintptr_t> rows() const { std::lock_guard lock(m_mutex); return m_rows; }     // of that panel
     // The other large panels of the game that are open.
     std::vector<Found> panels() const { std::lock_guard lock(m_mutex); return m_panels; }
     void dumpIn(int ms) { m_dumpAt = GetTickCount64() + ms; }
@@ -69,6 +70,7 @@ private:
     bool m_stop = false;
     std::vector<Found> m_found, m_panels;
     Found m_window, m_panel;
+    std::vector<uintptr_t> m_rows;
     std::vector<Drawing> m_drawings;
     std::atomic<int> m_faults{0}, m_written{0}, m_elements{0};
     std::atomic<uint64_t> m_dumpAt{0};
@@ -228,7 +230,7 @@ private:
         }
         return {};
     }
-    void setRunes(const Found& f) { m_runes = f; std::lock_guard lock(m_mutex); m_panel = f; }
+    void setRunes(const Found& f, std::vector<uintptr_t> rows = {}) { m_runes = f; std::lock_guard lock(m_mutex); m_panel = f; m_rows = std::move(rows); }
     bool runesTitle(const std::string& text) const {
         const auto from = text.find_first_not_of(' ');
         return from != std::string::npos && std::find(m_titles.begin(), m_titles.end(), text.substr(from, text.find_last_not_of(' ') - from + 1)) != m_titles.end();
@@ -250,7 +252,7 @@ private:
         for (size_t i = 0; i < nodes.size(); ++i) {
             auto& r = nodes[i].rect;
             if (!nodes[i].ok || r.h > 200 * h / 1440 || r.w > w * .5f || !runesTitle(ui.GetText(nodes[i].id))) continue;
-            if (auto f = panelAround(nodes, static_cast<int>(i), w, h); f.id) { m_runesTitle = f.owner; m_runesOpen = true; setRunes(f); return; }
+            if (auto f = panelAround(nodes, static_cast<int>(i), w, h); f.id) { m_runesTitle = f.owner; m_runesOpen = true; setRunes(f, rowsIn(nodes, f, h)); return; }
         }
         setRunes({});
     }
@@ -439,7 +441,7 @@ private:
         for (auto& t : m_item.tags) item["tags"].push_back({{"text", t.text}, {"x", t.x}, {"y", t.y}, {"h", t.h}});
         j["item"] = std::move(item);
         j["well"] = {{"offers", m_offers}, {"id", hex(m_well.id)}, {"rect", box(m_well.rect)}};
-        j["runeshape"] = {{"id", hex(m_runes.id)}, {"title", hex(m_runesTitle)}, {"rect", box(m_runes.rect)}};
+        j["runeshape"] = {{"id", hex(m_runes.id)}, {"title", hex(m_runesTitle)}, {"rect", box(m_runes.rect)}, {"rows", rows().size()}};
         j["panels"] = json::array();
         for (auto& f : m_large) j["panels"].push_back({{"id", hex(f.id)}, {"rect", box(f.rect)}});
         const auto tip = ui.ReadGameTooltip();
