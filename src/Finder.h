@@ -99,6 +99,23 @@ inline Found windowAround(const std::vector<Node>& nodes, const std::vector<std:
     return best;
 }
 
+// The side panel with the title nodes[title]: the largest element around it that is a panel. One as high as the screen
+// counts only if there is no other, because it reaches further than the panel that is drawn.
+inline Found panelAround(const std::vector<Node>& nodes, int title, float screenW, float screenH) {
+    const float k = screenH / 1440;
+    Found best, high;
+    for (int a = nodes[title].parent; a >= 0 && nodes[a].depth > 0; a = nodes[a].parent) {
+        auto& r = nodes[a].rect;
+        const float x = nodes[title].rect.x + nodes[title].rect.w / 2, y = nodes[title].rect.y + nodes[title].rect.h / 2;
+        if (!nodes[a].ok || !tooltipSized(r, screenW, screenH) || r.w < 300 * k || r.h < 300 * k || r.w > screenW * .5f || !r.contains(x, y)) continue;
+        auto& f = r.h > screenH * .85f ? high : best;
+        f.id = nodes[a].id; f.owner = nodes[title].id; f.rect = r;
+    }
+    return best.id ? best : high;
+}
+// Whether a tooltip's text is the name of what a row offers: the row reads "Skill Level 20: Name" or "1x Name (Level 19)".
+inline bool named(const std::string& row, const std::string& text) { return text.size() >= 4 && mentions(row, text); }
+
 using ReadMemory = std::function<bool(uintptr_t, void*, size_t)>;
 class Links {
 public:

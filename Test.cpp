@@ -60,12 +60,18 @@ static int finderTests() {
     auto f = windowAround(win, said, 4, 2, W, H);
     CHECK(f.id == 3 && f.rect.x == 1300 && f.rect.y == 234 && f.rect.right() == 2100 && f.rect.bottom() == 1000);
     CHECK(!windowAround(win, said, 4, 4, W, H).id);
+    // A side panel: as high as the screen > book > page > title. The book is what is drawn.
+    std::vector<Node> book{node(1, {0, 0, W, H}), node(2, {0, 0, 887, H}, "", 0), node(3, {30, 40, 740, 960}, "", 1), node(4, {60, 150, 660, 760}, "", 2), node(5, {260, 150, 240, 30}, "", 3)};
+    for (size_t i = 0; i < book.size(); ++i) book[i].depth = static_cast<int>(i);
+    CHECK(panelAround(book, 4, W, H).id == 3 && panelAround(book, 4, W, H).owner == 5);
+    book[2].rect = book[3].rect = {}; CHECK(panelAround(book, 4, W, H).id == 2);
+    CHECK(named("1x Thaumaturgic Flux (Level 19)", "Thaumaturgic Flux") && !named("Skill Level 20: Grim Pillars", "Buff") && !named("Skill Level 20: Grim Pillars", "20"));
     std::cout << "PASS - rules for tooltips and windows\n";
     return 0;
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, rowPlace{1000};
 const char* const itemPath = "Metadata/Items/Rings/FourRing1";
 const char* const modId = "IncreasedLife8";
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
@@ -73,6 +79,7 @@ constexpr uintptr_t tile = 0x200000, neighbour = tile + 0x800;      // items fol
 constexpr uintptr_t tipId = 0x300000, stale = 0x310000, hint = 0x320000;
 constexpr uintptr_t panel = 0x330000, map1 = 0x340000, map2 = 0x350000, mapTip = 0x360000, mapStale = 0x370000, mapLine = 0x380000, mapLine2 = 0x390000, screen = 0x3a0000, item = 0x3b0000;
 constexpr uintptr_t well = 0x3c0000, slot = 0x3d0000, choice = 0x3e0000, title = 0x3f0000, confirm = 0x400000, wellEntity = 0x500000;
+constexpr uintptr_t runePanel = 0x410000, runeTitle = 0x420000, runeRow = 0x430000, gem = 0x440000, gemLine = 0x450000;
 int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     auto set = [&](float l, float o, float b, float e) { *x = l; *y = o; *w = b; *t = e; return 1; };
     switch (a) {
@@ -83,6 +90,10 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case line: return set(222, 215, 256, 30);
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
+    case runePanel: return set(200, 200, 300, 150);
+    case runeTitle: return set(300, 205, 100, 15);
+    case runeRow: return set(210, 250, 280, 40);
+    case gem: case gemLine: return set(510, 200, 220, 160);
     case well: return set(200, 200, 300, 150);
     case slot: return set(320, 210, 40, 60);
     case choice: return set(220, 280, 260, 20);
@@ -107,9 +118,11 @@ HostAbi host(void* imgui) {
     h.inventory.enumerate = [](PsdkInventoryVisitorFn cb, void* u) { InventoryAbi i{}; i.inventory_id = 1; i.grid_valid = grid; i.cell_size = 50; cb(&i, u); };
     h.ui.get_ui_root = [] { return root; };
     h.ui.get_game_ui_root = [] { return game; };
-    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a != hidden && (a != well || (offers && wellShown)); };
+    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a != hidden && (a != well || (offers && wellShown)) && (a != runePanel || runes); };
     h.ui.enumerate_children = [](uintptr_t a, auto cb, void* u) {
-        if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); cb(well, 4, u); }
+        if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); cb(well, 4, u); cb(runePanel, 5, u); }
+        if (a == runePanel) { cb(runeTitle, 0, u); cb(runeRow, 1, u); }
+        if (a == gem) cb(gemLine, 0, u);
         if (a == well) { cb(slot, 0, u); cb(choice, 1, u); cb(title, 2, u); cb(confirm, 3, u); }
         if (a == tipId) cb(line, 0, u);
         if (a == stale || a == hint) cb(line2, 0, u);
@@ -123,8 +136,8 @@ HostAbi host(void* imgui) {
         return n;
     };
     h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
-    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
-    h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; o->valid = 1; return 1; };
+    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == runeTitle ? "Runeshape Combinations" : a == runeRow ? "Skill Level 20: Verisium Manifestations" : a == gemLine ? "Verisium Manifestations" : a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
+    h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; if (a == runeTitle) o->parent_addr = runePanel; o->valid = 1; return 1; };
     h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.inventory.read_item_path = [](uintptr_t a, char* b, size_t n) -> size_t { if (a != item) return 0; if (b && n) strcpy_s(b, n, itemPath); return strlen(itemPath) + 1; };
     h.inventory.read_item_mods_summary = [](uintptr_t a, ItemModsSummaryAbi* o) -> int32_t { *o = {}; o->valid = a == item; o->is_identified = 1; o->rarity = rarity; return o->valid; };
@@ -138,11 +151,12 @@ HostAbi host(void* imgui) {
     h.atlas.get_node_name = [](uintptr_t a, char* b, int32_t n) -> int32_t { strcpy_s(b, n, a == map1 ? "Treacherous Dig Site" : "Augury"); return static_cast<int32_t>(strlen(b)); };
     h.memory.read = [](uintptr_t a, void* b, size_t n) -> int32_t {
         const uintptr_t base = a & ~uintptr_t(0xffff);
-        if (base < root || base > confirm || a - base + n > 0x1000) return 0;
+        if (base < root || base > gemLine || a - base + n > 0x1000) return 0;
         std::vector<uintptr_t> words(0x200);
         words[1] = base;
         if (base == tile) { words[0x100 + 1] = neighbour; words[offset / 8] = tipId; words[0x4E0 / 8] = item; words[0x100 + offset / 8] = stale; }
         if (base == root) words[1512 / 8] = hint;
+        if (base == runeRow) words[rowPlace / 8] = gem;
         if (base == slot && wellItem) words[0x4E0 / 8] = wellEntity;
         memcpy(b, reinterpret_cast<char*>(words.data()) + (a - base), n);
         return 1;
@@ -277,6 +291,23 @@ static int pluginTests() {
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.window().id);
         mock::grid = 1; mock::offers = 0; mock::wellItem = 1;
     }
+    for (int place : {1432, 1000}) {   // Runeshape Combinations: the foreground layer, where prices are, stays. Then a row's tooltip.
+        mock::grid = 0; mock::pointerX = 700; mock::rowPlace = place;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        p.opt = {}; p.apply();
+        auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
+        for (int i = 0; i < 30; ++i) { draw(p); Sleep(10); CHECK(inside() == 4); }
+        mock::runes = 1; CHECK(until([&] { return inside() == 2; }) && !lit(225, 270) && !lit(335, 270) && lit(275, 270) && lit(415, 270) && beside() == 8 && p.watcher.found().empty());
+        mock::runes = 0; draw(p); CHECK(inside() == 4); CHECK(until([&] { return !p.watcher.panel().id; }));
+        const auto from = GetTickCount64(); mock::runes = 1; CHECK(until([&] { return inside() == 2; }) && GetTickCount64() - from < 600);     // known by now
+        mock::pointerX = 300; CHECK(until([&] { auto f = p.watcher.found(); return f.size() == 1 && f[0].id == mock::gem; }) && p.holes == 1 && inside() == 2);
+        mock::pointerX = 700; draw(p); CHECK(p.holes == 0 && inside() == 2);
+        p.opt.hide = false; draw(p); CHECK(inside() == 4);
+        p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.panel().id);
+        mock::grid = 1; mock::runes = 0;
+    }
     Tooltip old; HostAbi oldHost = h; oldHost.size_bytes = 16;
     PluginSDK_AttachHost(&old, &oldHost, ""); old.OnEnable(true); old.DrawUI(); old.DrawSettings(); old.OnDisable();
     CHECK(!old.watcher.running());
@@ -285,9 +316,9 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.5.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.6.0");
     FreeLibrary(dll);
-    std::cout << "PASS - hiding, Atlas, Well of Souls, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
+    std::cout << "PASS - hiding, Atlas, Well of Souls, Runeshape Combinations, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
 }
 int main() { return tierTests() || finderTests() || pluginTests(); }

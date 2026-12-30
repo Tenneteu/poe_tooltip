@@ -43,12 +43,14 @@ public:
         m_wake.notify_all();
         if (m_thread.joinable()) m_thread.join();
         std::lock_guard lock(m_mutex);
-        m_found.clear(); m_window = {};
+        m_found.clear(); m_window = {}; m_panel = {};
     }
     bool running() const { return m_thread.joinable(); }
     std::vector<Found> found() const { std::lock_guard lock(m_mutex); return m_found; }
     // The Well of Souls window while it offers modifiers, id 0 otherwise.
     Found window() const { std::lock_guard lock(m_mutex); return m_window; }
+    // The Runeshape Combinations panel while it is open, id 0 otherwise.
+    Found panel() const { std::lock_guard lock(m_mutex); return m_panel; }
     void dumpIn(int ms) { m_dumpAt = GetTickCount64() + ms; }
     bool dumping() const { return record || m_dumpAt; }
     void setDrawings(const std::vector<Drawing>& d) { std::lock_guard lock(m_mutex); m_drawings = d; }
@@ -63,7 +65,7 @@ private:
     std::condition_variable m_wake;
     bool m_stop = false;
     std::vector<Found> m_found;
-    Found m_window;
+    Found m_window, m_panel;
     std::vector<Drawing> m_drawings;
     std::atomic<int> m_faults{0}, m_written{0}, m_elements{0};
     std::atomic<uint64_t> m_dumpAt{0};
@@ -78,7 +80,12 @@ private:
     std::vector<Node> m_maps;                   // the maps on the Atlas
     std::vector<Rect> m_grids;                  // bags, stash and shops on screen
     uintptr_t m_accepted = 0;                   // the last tooltip that turned out to hold text
-    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0, m_atlasAt = 0, m_mapsAt = 0, m_wellAt = 0;
+    uint64_t m_area = 0, m_gridAt = 0, m_nodesAt = 0, m_stillAt = 0, m_lastDump = 0, m_atlasAt = 0, m_mapsAt = 0, m_wellAt = 0, m_runesAt = 0, m_rowSearchAt = 0;
+    Found m_runes;                              // what was last published as the panel
+    uintptr_t m_runesTitle = 0;                 // its title. The game keeps the panel when it is closed
+    bool m_runesOpen = false;
+    int m_rowOffset = -1;                       // where a row holds its tooltip, if not where items do
+    std::vector<std::string> m_titles;
     Found m_well;                               // what was last published as the window
     int m_offers = 0;                           // as the host answered
     bool m_gridOpen = false, m_atlasOpen = false, m_dumpedHere = false;
@@ -88,9 +95,9 @@ private:
     void loop() {
         for (;;) {
             const bool ok = guarded(this);
-            if (!ok) { ++m_faults; publish({}); setWell({}); m_names.clear(); forget(); }
+            if (!ok) { ++m_faults; publish({}); setWell({}); setRunes({}); m_names.clear(); forget(); }
             std::unique_lock lock(m_mutex);
-            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen ? 25 : 90), [&] { return m_stop; })) return;
+            if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen || m_runes.id ? 25 : 90), [&] { return m_stop; })) return;
         }
     }
     // The host guards only its own calls into the plugin, not this thread.
@@ -107,10 +114,10 @@ private:
         const auto screen = g.GetScreenSize();
         POINT p{};
         if (!g.IsInGame() || !g.IsForeground() || g.IsMenuVisible() || screen.Height <= 0 || screen.Width <= 0 ||
-            !window || !pointer(window, p)) { publish({}); setWell({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
+            !window || !pointer(window, p)) { publish({}); setWell({}); setRunes({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
         const auto now = GetTickCount64();
         const auto area = static_cast<uint64_t>(g.GetAreaChangeCounter());
-        if (area != m_area) { m_area = area; m_names.clear(); setWell({}); forget(); }
+        if (area != m_area) { m_area = area; m_names.clear(); setWell({}); setRunes({}); m_runesTitle = 0; forget(); }
         if (now - m_gridAt > 300) {
             // Is a bag, stash or shop on screen? The answer to the scan is taken on the next round.
             m_gridAt = now; m_grids.clear();
@@ -123,13 +130,15 @@ private:
         if (now - m_atlasAt > 200) { m_atlasAt = now; m_atlasOpen = shown(m_ctx->Atlas.GetPanel()); if (!m_atlasOpen) m_maps.clear(); }
         if (m_well.id && !shown(m_well.id)) setWell({});
         if (now - m_wellAt > (m_offers < 0 ? 1000u : 300u)) { m_wellAt = now; setWell(findWell(w, h)); }
+        findRunes(now, w, h);
         std::vector<Found> found;
         if (m_gridOpen) {
             // First only what lies at the pointer: a big list elsewhere, such as the passive tree, cannot crowd it out.
             found = follow(walk(24, 4000, &p), px, py, w, h);
             if (found.empty() && now - m_nodesAt > 200) { m_nodes = walk(24, 6000); m_nodesAt = GetTickCount64(); m_elements = static_cast<int>(m_nodes.size()); }
             if (found.empty()) found = follow(m_nodes, px, py, w, h);
-        } else forget();
+        } else if (!m_runes.id) forget();
+        if (m_runes.id && found.empty() && m_runes.rect.contains(px, py)) found = followRow(p, w, h);
         // A map can lie behind an open bag. There only the bag's items count. A closed bag keeps its place, but its root is hidden.
         const bool overGrid = m_ctx->Ui.IsVisible(m_ctx->Ui.GetUiRoot()) && std::any_of(m_grids.begin(), m_grids.end(), [&](auto& r) { return r.contains(px, py); });
         if (m_atlasOpen && found.empty() && !overGrid) found = followMap(px, py, w, h);
@@ -204,6 +213,60 @@ private:
                 if (std::any_of(parts.begin(), parts.end(), [&](auto& n) { const auto t = ui.GetText(n.id); return name.empty() ? centred && !t.empty() : mentions(t, name); }))
                     return {{box.id, map.id, box.rect, map.rect, {}}};
             }
+        }
+        return {};
+    }
+    void setRunes(const Found& f) { m_runes = f; std::lock_guard lock(m_mutex); m_panel = f; }
+    bool runesTitle(const std::string& text) const {
+        const auto from = text.find_first_not_of(' ');
+        return from != std::string::npos && std::find(m_titles.begin(), m_titles.end(), text.substr(from, text.find_last_not_of(' ') - from + 1)) != m_titles.end();
+    }
+    // The Runeshape Combinations panel, by its title. Once seen, only the title is asked whether it is on screen.
+    void findRunes(uint64_t now, float w, float h) {
+        auto& ui = m_ctx->Ui;
+        const bool known = m_runesTitle && runesTitle(ui.GetText(m_runesTitle)), open = known && shown(m_runesTitle);
+        if (!open && m_runes.id) setRunes({});
+        const bool opened = open && !m_runesOpen;
+        m_runesOpen = open;
+        if (!opened && now - m_runesAt < (open ? 300u : known ? 5000u : 1000u)) return;
+        m_runesAt = now;
+        if (m_titles.size() < 2) {
+            m_titles = {"Runeshape Combinations"};
+            if (auto t = m_ctx->Lang.GameString("AreaRewardRunicInscriptions"); !t.empty()) m_titles.push_back(t);
+        }
+        const auto nodes = walk(24, 6000);
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            auto& r = nodes[i].rect;
+            if (!nodes[i].ok || r.h > 200 * h / 1440 || r.w > w * .5f || !runesTitle(ui.GetText(nodes[i].id))) continue;
+            if (auto f = panelAround(nodes, static_cast<int>(i), w, h); f.id) { m_runesTitle = f.owner; m_runesOpen = true; setRunes(f); return; }
+        }
+        setRunes({});
+    }
+    // The tooltip of the panel's row under the pointer. Rows are wider than items, and may hold it at another place. It is
+    // looked for there only, never used for items, and must lie beside the row and name what the row offers.
+    std::vector<Found> followRow(const POINT& p, float w, float h) {
+        const ReadMemory read = [this](uintptr_t a, void* b, size_t n) { return readMemory(a, b, n); };
+        const float k = h / 1440, px = static_cast<float>(p.x), py = static_cast<float>(p.y);
+        const auto nodes = walk(24, 4000, &p);
+        m_links.learn(nodes, read);
+        std::vector<Node> rows;
+        for (auto& n : nodes) if (n.ok && n.depth > 0 && n.rect.contains(px, py) && n.rect.h <= 160 * k && n.rect.w <= m_runes.rect.w && rows.size() < 16) rows.push_back(n);
+        for (int offset : {Links::tooltip, m_rowOffset}) if (offset >= 0)
+            for (auto& n : rows) if (auto f = check(n, m_links.at(n.id, offset, read), w, h); f.id && !f.rect.contains(px, py)) return {f};
+        const auto now = GetTickCount64();
+        if (rows.empty() || now - m_rowSearchAt < 400) return {};
+        m_rowSearchAt = now;
+        std::string row;
+        for (auto& n : subtree({rows[0].id}, 6, 60)) row += m_ctx->Ui.GetText(n.id) + "\n";
+        for (auto& n : rows) for (int offset = 0; offset < Links::kSize; offset += 8) {
+            const auto id = m_links.at(n.id, offset, read);
+            Rect r;
+            if (!id || std::any_of(nodes.begin(), nodes.end(), [&](auto& o) { return o.id == id; }) || !m_ctx->Ui.IsVisible(id) ||
+                !m_ctx->Ui.ComputeScreenRect(id, r.x, r.y, r.w, r.h) || r.contains(px, py) || r.w < 250 * k || !belongs(r, n.rect, w, h)) continue;
+            const auto parts = subtree({id}, 8, 400);
+            if (std::none_of(parts.begin(), parts.end(), [&](auto& t) { return named(row, m_ctx->Ui.GetText(t.id)); })) continue;
+            m_rowOffset = offset;
+            return {{id, n.id, r, n.rect, {}}};
         }
         return {};
     }
@@ -375,6 +438,7 @@ private:
         for (auto& t : m_item.tags) item["tags"].push_back({{"text", t.text}, {"x", t.x}, {"y", t.y}, {"h", t.h}});
         j["item"] = std::move(item);
         j["well"] = {{"offers", m_offers}, {"id", hex(m_well.id)}, {"rect", box(m_well.rect)}};
+        j["runeshape"] = {{"id", hex(m_runes.id)}, {"title", hex(m_runesTitle)}, {"rect", box(m_runes.rect)}, {"row_offset", m_rowOffset}};
         j["drawings"] = json::array();
         for (auto& d : drawings) j["drawings"].push_back({{"name", d.name}, {"viewport", d.viewport}, {"commands", d.commands}, {"vertices", d.vertices}, {"near_pointer", d.nearPointer}});
         // What lies under the pointer, and what each of these elements refers to at the known place.

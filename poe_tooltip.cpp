@@ -54,7 +54,7 @@ struct Tooltip final : PluginSDK::Plugin {
         auto* imgui = static_cast<ImGuiContext*>(ctx()->ImGuiContext);
         ImGui::SetCurrentContext(imgui);
         auto& g = ctx()->Game;
-        std::vector<Rect> cut;
+        std::vector<Rect> cut, behind;
         std::vector<std::pair<Tag, Rect>> tags;
         POINT p{};
         if (g.IsInGame() && g.IsForeground() && !g.IsMenuVisible() && Watcher::pointer(g.GetGameWindow(), p)) {
@@ -72,14 +72,15 @@ struct Tooltip final : PluginSDK::Plugin {
                     ImGui::GetForegroundDrawList()->AddRect({r.x - 3, r.y - 3}, {r.right() + 3, r.bottom() + 3}, IM_COL32(80, 170, 255, 255), 0, 2);
             }
             if (const auto f = watcher.window(); f.id && ctx()->Ui.IsVisible(f.id)) cut.push_back(f.rect);
+            if (const auto f = watcher.panel(); f.id && ctx()->Ui.IsVisible(f.id) && ctx()->Ui.IsVisible(f.owner)) behind.push_back(f.rect);
         }
         mask.keep = drawTags(tags);
         holes = static_cast<int>(cut.size());
-        if (!opt.hide) cut.clear();
+        if (!opt.hide) { cut.clear(); behind.clear(); }
         mask.describe = watcher.dumping();
         mask.px = static_cast<float>(p.x); mask.py = static_cast<float>(p.y);
         if (mask.describe) watcher.setDrawings(mask.drawings);
-        mask.set(imgui, std::move(cut));
+        mask.set(imgui, std::move(cut), std::move(behind));
     }
     // In a window of its own, so that the mask can leave it out.
     static const ImDrawList* drawTags(const std::vector<std::pair<Tag, Rect>>& tags) {
@@ -109,8 +110,8 @@ struct Tooltip final : PluginSDK::Plugin {
     void DrawSettings() override {
         if (!HostCompatible() || !ctx()->ImGuiContext) return;
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
-        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for items while a bag, stash or shop is open, and for maps on the Atlas. The Well of Souls window is kept clear too, while it offers modifiers.");
-        ImGui::Checkbox("Hide overlays behind tooltips and the Well of Souls", &opt.hide);
+        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for items while a bag, stash or shop is open, and for maps on the Atlas. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel the radar is hidden, and the prices and weights on its rows stay.");
+        ImGui::Checkbox("Hide overlays behind tooltips and game windows", &opt.hide);
         ImGui::Checkbox("Show T1 and T2 beside good modifiers", &opt.tiers);
         ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
         ImGui::Checkbox("Show a blue frame around the tooltip", &opt.outline);
@@ -126,4 +127,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.5.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks T1 and T2 modifiers.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","0.6.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and marks T1 and T2 modifiers.")

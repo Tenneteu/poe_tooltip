@@ -8,6 +8,7 @@
 #include "imgui/imgui.h"
 #include "imgui/imgui_internal.h"
 #include <algorithm>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -53,9 +54,11 @@ public:
     std::vector<Drawing> drawings;      // of the last frame, while `describe` is on
     ~Mask() { detach(); }
     // From DrawUI, with the overlay's context current. The holes count for this frame only.
-    void set(ImGuiContext* c, std::vector<Rect> holes) {
+    // `behind`: holes that leave the foreground layer alone. The radar and the other overlays of the game world are drawn
+    // below it, prices and other labels that belong to a panel in it.
+    void set(ImGuiContext* c, std::vector<Rect> holes, std::vector<Rect> behind = {}) {
         if (c != m_context) { detach(); attach(c); }
-        m_holes = std::move(holes);
+        m_holes = std::move(holes); m_behind = std::move(behind);
         m_frame = c->FrameCount;
     }
     void detach() {
@@ -63,14 +66,14 @@ public:
         ImGui::RemoveContextHook(m_context, m_render);      // not called any more from here on
         ImGui::RemoveContextHook(m_context, m_shutdown);
         m_context = nullptr;
-        m_holes.clear();
+        m_holes.clear(); m_behind.clear();
     }
     bool attached() const { return m_context != nullptr; }
 
 private:
     ImGuiContext* m_context = nullptr;
     ImGuiID m_render = 0, m_shutdown = 0;
-    std::vector<Rect> m_holes;
+    std::vector<Rect> m_holes, m_behind;
     int m_frame = -1;
 
     void attach(ImGuiContext* c) {
@@ -99,7 +102,11 @@ private:
                 ++v;
             }
         }
-        for (auto* viewport : c->Viewports) for (auto* list : viewport->DrawDataP.CmdLists) if (list != keep) for (auto& hole : m_holes) cutCommands(list, hole);
+        for (auto* viewport : c->Viewports) for (auto* list : viewport->DrawDataP.CmdLists) {
+            if (list == keep) continue;
+            for (auto& hole : m_holes) cutCommands(list, hole);
+            if (!list->_OwnerName || strcmp(list->_OwnerName, "##Foreground")) for (auto& hole : m_behind) cutCommands(list, hole);
+        }
     }
 };
 }
