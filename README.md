@@ -1,22 +1,43 @@
 # Tooltip
 
-A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows the tooltip of an item or of a map on the Atlas, so that you can read it. Prices, badges and buttons beside the tooltip stay visible.
+A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Prices, badges and the radar beside the tooltip stay visible. It also marks the tiers of an item's modifiers.
 
-- Works for all tooltips of the game: items, skill gems, passives, buttons. This needs POEFixer 438 or later. With an older version only the tooltips of items are covered, while a bag, stash or shop is open.
-- Works for maps on the Atlas.
-- Keeps the Well of Souls window clear as well, while it offers modifiers to choose from (new in 0.5.0, not yet tested in the game).
-- Hides the radar and other overlays behind the Runeshape Combinations panel, and keeps the prices and weights that Ninja Pricer shows on its rows. New in 0.6.0, not yet tested in the game.
-- Works for the drawing of every plugin, and for the map names and lines of POEFixer's own Atlas overlay. The other plugins need no changes.
-- Marks the tiers of modifiers on the normal tooltip of magic and rare items, without holding Alt: **T1** in gold, **T2** in green, weaker ones in grey. You choose in the settings which tiers are shown, or all of them. At first it is T1 and T2. `T1+T4` means that the game added two modifiers up in one line. Needs the game in English. Waystones and modifiers with only one tier get no mark. The tiers come from the tables that POEFixer installs.
-- Can show a blue frame around the tooltip. This is off until you choose it in the settings.
-- Pauses while the POEFixer menu is open.
+![Simulated demo: prices and radar lines cover an item's tooltip, then the plugin hides them behind it only. Good modifiers get T1 and T2 marks, the settings show a checkbox for each tier and one for all, and the radar disappears behind the Runeshape Combinations panel and a skill gem's tooltip while the prices on the rows stay](docs/tooltip.gif)
 
-To install, add `https://github.com/Tenneteu/poe_tooltip` as a source in POEFixer, or unzip `poe_tooltip.zip` from the release into the POEFixer folder. Then enable the plugin.
+## Install
 
-## Diagnostics
+In POEFixer choose **Add from GitHub** and enter `https://github.com/Tenneteu/poe_tooltip`, then enable the plugin. Or unzip `poe_tooltip.zip` from the [latest release](https://github.com/Tenneteu/poe_tooltip/releases/latest) into the POEFixer folder. POEFixer 438 or later is recommended.
 
-Off by default. The settings can write dump files of the interface elements into the plugin's `dumps` folder. Dump files can contain chat text. They stay on your PC and are never sent anywhere.
+## Where overlays are hidden
 
-With a POEFixer older than 438 the plugin itself reads where the hovered item keeps its tooltip. A game patch can move that place.
+- **Tooltips of the game:** items, skill gems, passives, buffs and buttons. Before POEFixer 438 only items, while a bag, stash or shop is open.
+- **Maps on the Atlas:** the box with the map's details.
+- **The Well of Souls,** while it offers modifiers to choose from.
+- **Runeshape Combinations:** the radar is hidden behind the panel. The prices and weights that Ninja Pricer shows on its rows stay.
 
-Build with `build.ps1` (MSVC x64). GPL-3.0, see `LICENSE`.
+This works for the drawing of every plugin, and for the map names and lines of POEFixer's own Atlas overlay. The other plugins need no changes. While the POEFixer menu is open, nothing is hidden.
+
+## Tiers of modifiers
+
+Magic and rare items show the tier beside each modifier on the normal tooltip, without holding Alt: **T1** in gold, **T2** in green, weaker ones in grey. At first only T1 and T2 are shown.
+
+- `T1+T4` means that the game added two modifiers up in one line.
+- Implicit modifiers, modifiers with only one tier, and waystones get no mark.
+- The game must be in English. The tiers come from the tables that POEFixer installs.
+
+## Settings
+
+| Setting | At first | What it does |
+| --- | --- | --- |
+| Hide overlays behind tooltips and game windows | on | The places listed above |
+| Show the tiers of modifiers | on | With a checkbox for each of T1 to T9, for T10 and weaker, and for all tiers |
+| Show a blue frame around the tooltip | off | Shows which area is kept clear |
+| Write a dump file | off | For finding errors, see below |
+
+## Dump files
+
+If something is not hidden, the plugin can list the interface elements on screen in a file in its `dumps` folder. Dump files can contain chat text. They stay on your PC and are never sent anywhere.
+
+## Changes, build and licence
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Build with `build.ps1` (MSVC x64). GPL-3.0, see [LICENSE](LICENSE).
