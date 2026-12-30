@@ -25,12 +25,14 @@ inline bool writeFile(const std::filesystem::path& file, const std::string& text
 }
 class Watcher {
 public:
-    std::atomic<bool> record{false};
+    std::atomic<bool> record{false}, tiers{true};
+    static inline std::filesystem::path tables;     // for tests. Otherwise POEFixer's own folder
     static inline bool (*pointer)(HWND, POINT&) = [](HWND window, POINT& p) { return GetCursorPos(&p) && ScreenToClient(window, &p); };
     explicit Watcher(const PluginSDK::Context* ctx) : m_ctx(ctx) {}
     ~Watcher() { stop(); }
     void start(std::filesystem::path dir, std::string version) {
         if (m_thread.joinable()) return;
+        m_tiers = Tiers(tables.empty() ? dir.parent_path().parent_path() / "Resources" / "mod_categories" : tables);
         m_dir = std::move(dir) / "dumps"; m_version = std::move(version);
         m_stop = false; m_faults = 0;
         m_thread = std::thread([this] { loop(); });
@@ -68,6 +70,8 @@ private:
     std::unordered_map<uintptr_t, std::string> m_names;
     std::vector<Node> m_nodes;                  // the interface tree, read a few times a second
     Links m_links;
+    Tiers m_tiers;
+    struct { uintptr_t id = 0, owner = 0, entity = 0; uint64_t at = 0; std::string path, itemClass; std::vector<TieredMod> mods; std::vector<Tag> tags; } m_item;   // the item of the last tooltip
     std::vector<Node> m_maps;                   // the maps on the Atlas
     std::vector<Rect> m_grids;                  // bags, stash and shops on screen
     uintptr_t m_accepted = 0;                   // the last tooltip that turned out to hold text
@@ -133,7 +137,7 @@ private:
         m_dumpedHere = true; m_lastDump = now;
         dump(byButton ? "button" : "resting pointer", p, static_cast<float>(screen.Width), static_cast<float>(screen.Height), found);
     }
-    void forget() { m_nodes.clear(); m_nodesAt = 0; m_accepted = 0; }
+    void forget() { m_nodes.clear(); m_nodesAt = 0; m_accepted = 0; m_item = {}; }
     bool readMemory(uintptr_t a, void* b, size_t n) const { return m_ctx->Memory.Read(a, b, n); }
     // The tooltip of the element under the pointer. Where it is known, only that one place is read.
     std::vector<Found> follow(const std::vector<Node>& nodes, float px, float py, float w, float h) {
@@ -191,7 +195,7 @@ private:
                 const auto parts = subtree({box.id}, 4, 100);
                 const bool centred = std::abs(box.rect.x + box.rect.w / 2 - map.rect.x - map.rect.w / 2) < 6 * h / 1440;
                 if (std::any_of(parts.begin(), parts.end(), [&](auto& n) { const auto t = ui.GetText(n.id); return name.empty() ? centred && !t.empty() : mentions(t, name); }))
-                    return {{box.id, map.id, box.rect, map.rect}};
+                    return {{box.id, map.id, box.rect, map.rect, {}}};
             }
         }
         return {};
@@ -204,7 +208,48 @@ private:
             if (std::none_of(parts.begin(), parts.end(), [&](auto& n) { return !m_ctx->Ui.GetText(n.id).empty(); })) return {};
             m_accepted = id;
         }
-        return {id, owner.id, r, owner.rect};
+        return {id, owner.id, r, owner.rect, tiers ? tags(owner, id, r) : std::vector<Tag>()};
+    }
+    // Texts and modifiers are read again a few times a second: the game fills a tooltip after it appears, and items change.
+    std::vector<Tag> tags(const Node& owner, uintptr_t id, const Rect& r) {
+        const auto now = GetTickCount64();
+        if (m_item.id == id && m_item.owner == owner.id && now - m_item.at < 150) return m_item.tags;
+        m_item = {};
+        m_item.id = id; m_item.owner = owner.id; m_item.at = now;
+        uintptr_t entity = 0;
+        if (!readMemory(owner.id + Links::entity, &entity, sizeof(entity)) || entity < 0x10000 || entity >= 0x7fffffff0000 || (entity & 7)) return {};
+        auto& inventory = m_ctx->Inventory;
+        m_item.path = inventory.ReadItemPath(entity);
+        if (!m_item.path.starts_with("Metadata/Items/")) return {};
+        m_item.entity = entity;
+        m_item.itemClass = m_tiers.classOf(m_item.path);
+        // A high tier on a waystone is a danger, not a find.
+        if (m_item.itemClass.empty() || m_item.itemClass == "Waystones") return {};
+        const auto mods = inventory.ReadItemMods(entity);
+        if (!mods.Valid || !mods.IsIdentified || (mods.Rarity != 1 && mods.Rarity != 2)) return {};
+        for (auto& m : mods.ExplicitMods) {
+            TieredMod t;
+            t.id = m.Id; t.hash = m.Hash32; t.value = m.Value0;
+            m_tiers.look(m_item.itemClass, t);
+            m_item.mods.push_back(std::move(t));
+        }
+        if (std::none_of(m_item.mods.begin(), m_item.mods.end(), [](auto& m) { return m.good(); })) return {};
+        std::vector<TextLine> lines;
+        for (auto& n : subtree({id}, 8, 400)) {
+            if (!n.ok) continue;
+            const auto text = m_ctx->Ui.GetText(n.id);
+            if (text.empty()) continue;
+            const float count = static_cast<float>(std::count(text.begin(), text.end(), '\n') + 1);
+            float row = 0;
+            for (size_t from = 0; from <= text.size(); ++row) {
+                const auto to = std::min(text.find('\n', from), text.size());
+                lines.push_back({text.substr(from, to - from), n.rect.y - r.y + n.rect.h * row / count, n.rect.h / count, n.rect.x - r.x});
+                from = to + 1;
+            }
+        }
+        // In reading order.
+        std::stable_sort(lines.begin(), lines.end(), [](auto& a, auto& b) { return a.y < b.y; });
+        return m_item.tags = tagsFor(lines, m_item.mods);
     }
     // The visible elements below the roots, the topmost parent included.
     std::vector<Node> walk(int maxDepth, size_t limit, const POINT* at = nullptr) {
@@ -290,6 +335,10 @@ private:
         j["found"] = json::array();
         for (auto& f : found) j["found"].push_back({{"id", hex(f.id)}, {"owner", hex(f.owner)}, {"rect", box(f.rect)}, {"area", box(f.area)}});
         j["offsets"] = {{"self", m_links.self}, {"tooltip", m_links.tooltip}};
+        json item{{"entity", hex(m_item.entity)}, {"path", m_item.path}, {"class", m_item.itemClass}, {"mods", json::array()}, {"tags", json::array()}};
+        for (auto& m : m_item.mods) item["mods"].push_back({{"id", m.id}, {"hash", m.hash}, {"value", m.value}, {"tier", m.tier}, {"tiers", m.tiers}, {"lines", m.lines}});
+        for (auto& t : m_item.tags) item["tags"].push_back({{"text", t.text}, {"x", t.x}, {"y", t.y}, {"h", t.h}});
+        j["item"] = std::move(item);
         j["drawings"] = json::array();
         for (auto& d : drawings) j["drawings"].push_back({{"name", d.name}, {"viewport", d.viewport}, {"commands", d.commands}, {"vertices", d.vertices}, {"near_pointer", d.nearPointer}});
         // What lies under the pointer, and what each of these elements refers to at the known place.

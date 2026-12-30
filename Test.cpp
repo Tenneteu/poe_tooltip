@@ -16,6 +16,22 @@ static bool lit(float x, float y) {
 }
 static Node node(uintptr_t id, Rect r, const char* name = "", int parent = -1) { Node n; n.id = id; n.rect = r; n.ok = true; n.name = name; n.parent = parent; return n; }
 
+static int tierTests() {
+    CHECK(plain("+39% to [Resistances|Fire Resistance]") == "#% to fire resistance" && plain("# to maximum Life") == plain("+143 to maximum Life"));
+    CHECK(plain("[Quality]: <augmented>{+20%}") == "quality: #%" && plain("Adds 1,203 to 40.5 Cold Damage") == "adds # to # cold damage");
+    TieredMod life{"Life9", 1, 143, 1, 9, {"# to maximum life"}}, hybrid{"Hybrid", 2, 20, 4, 6, {"# to maximum life", "#% increased armour"}},
+              fire{"Fire2", 3, 39, 2, 8, {"#% to fire resistance"}}, weak{"Cold5", 4, 18, 5, 8, {"#% to cold resistance"}}, only{"Rage", 5, 1, 1, 1, {"# to maximum rage"}};
+    std::vector<TextLine> lines{{"+39% to [Resistances|Fire Resistance]", 10, 30}, {"+18% to Cold Resistance", 40, 30}, {"+163 to maximum Life", 70, 30}, {"+20% to Fire Resistance", 100, 30}, {"+1 to Maximum Rage", 130, 30}, {"30% increased Armour", 160, 30}};
+    auto t = tagsFor(lines, {life, hybrid, fire, weak, only});
+    // The value tells which of two equal lines it is. Weak ones and those without a choice get nothing.
+    CHECK(t.size() == 2 && t[0].text == "T2" && t[0].y == 10 && t[0].best == 2 && t[1].text == "T1+T4" && t[1].y == 70 && t[1].best == 1);
+    fire.value = 77;                            // unknown: the last line, because implicit modifiers and runes stand above
+    t = tagsFor(lines, {fire}); CHECK(t.size() == 1 && t[0].y == 100);
+    CHECK(tagsFor({}, {life}).empty() && tagsFor(lines, {}).empty());
+    Tiers none("missing"); TieredMod m{"Life9"}; CHECK(none.classOf("x").empty()); none.look("Rings", m); CHECK(!m.tier);
+    std::cout << "PASS - modifier tiers\n";
+    return 0;
+}
 static int finderTests() {
     // Sizes and places from the game's dump files.
     const float W = 3440, H = 1440;
@@ -41,11 +57,13 @@ static int finderTests() {
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2};
+const char* const itemPath = "Metadata/Items/Rings/FourRing1";
+const char* const modId = "IncreasedLife8";
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
 constexpr uintptr_t tile = 0x200000, neighbour = tile + 0x800;      // items follow each other in memory
 constexpr uintptr_t tipId = 0x300000, stale = 0x310000, hint = 0x320000;
-constexpr uintptr_t panel = 0x330000, map1 = 0x340000, map2 = 0x350000, mapTip = 0x360000, mapStale = 0x370000, mapLine = 0x380000, mapLine2 = 0x390000, screen = 0x3a0000;
+constexpr uintptr_t panel = 0x330000, map1 = 0x340000, map2 = 0x350000, mapTip = 0x360000, mapStale = 0x370000, mapLine = 0x380000, mapLine2 = 0x390000, screen = 0x3a0000, item = 0x3b0000;
 int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     auto set = [&](float l, float o, float b, float e) { *x = l; *y = o; *w = b; *t = e; return 1; };
     switch (a) {
@@ -53,6 +71,7 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case tile: return set(530, 250, 40, 40);
     case neighbour: return set(570, 250, 40, 40);
     case tipId: return set(200, 200, 300, 150);
+    case line: return set(222, 215, 256, 30);
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
     case panel: case screen: return set(0, 0, 800, 600);
@@ -85,12 +104,16 @@ HostAbi host(void* imgui) {
     };
     h.ui.compute_screen_rect = rect;
     h.compute_screen_rects = [](const uintptr_t* a, int32_t n, PsdkScreenRectAbi* o) -> int32_t {
-        for (int i = 0; i < n; ++i) { o[i] = {}; o[i].ok = rect(a[i] == line ? tipId : a[i], &o[i].x, &o[i].y, &o[i].w, &o[i].h); }
+        for (int i = 0; i < n; ++i) { o[i] = {}; o[i].ok = rect(a[i], &o[i].x, &o[i].y, &o[i].w, &o[i].h); }
         return n;
     };
     h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
     h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; o->valid = 1; return 1; };
+    h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
+    h.inventory.read_item_path = [](uintptr_t a, char* b, size_t n) -> size_t { if (a != item) return 0; if (b && n) strcpy_s(b, n, itemPath); return strlen(itemPath) + 1; };
+    h.inventory.read_item_mods_summary = [](uintptr_t a, ItemModsSummaryAbi* o) -> int32_t { *o = {}; o->valid = a == item; o->is_identified = 1; o->rarity = rarity; return o->valid; };
+    h.inventory.enumerate_item_mods_by_entity = [](uintptr_t, PsdkModVisitorFn cb, void* u) { ModAbi m{}; m.id_addr = reinterpret_cast<uintptr_t>(modId); m.value0 = 130; cb(&m, PSDK_MOD_KIND_EXPLICIT, u); };
     h.atlas.get_panel = [] { return atlas == 0 ? uintptr_t(0) : atlas == 2 ? hidden : panel; };
     h.atlas.enumerate_nodes = [](int32_t, PsdkAtlasNodeVisitorFn cb, void* u) { for (auto id : {map1, map2}) { AtlasNodeAbi n{}; n.ui_addr = id; cb(&n, u); } };
     h.atlas.get_node_name = [](uintptr_t a, char* b, int32_t n) -> int32_t { strcpy_s(b, n, a == map1 ? "Treacherous Dig Site" : "Augury"); return static_cast<int32_t>(strlen(b)); };
@@ -99,7 +122,7 @@ HostAbi host(void* imgui) {
         if (base < root || base > mapLine2 || a - base + n > 0x1000) return 0;
         std::vector<uintptr_t> words(0x200);
         words[1] = base;
-        if (base == tile) { words[0x100 + 1] = neighbour; words[offset / 8] = tipId; words[0x100 + offset / 8] = stale; }
+        if (base == tile) { words[0x100 + 1] = neighbour; words[offset / 8] = tipId; words[0x4E0 / 8] = item; words[0x100 + offset / 8] = stale; }
         if (base == root) words[1512 / 8] = hint;
         memcpy(b, reinterpret_cast<char*>(words.data()) + (a - base), n);
         return 1;
@@ -115,6 +138,9 @@ static int pluginTests() {
     auto& io = ImGui::GetIO();
     io.DisplaySize = {800, 600}; io.IniFilename = nullptr; io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     static HostAbi h = mock::host(imgui);
+    Watcher::tables = dir / "tables";
+    CHECK(writeFile(Watcher::tables / "base_index.min.json", R"({"Metadata/Items/Rings/FourRing1": "Rings"})"));
+    CHECK(writeFile(Watcher::tables / "Rings.json", R"({"prefixes": [{"text": "An audience with the king", "tiers": [{"tier": 1, "id": "IncreasedLife8"}, {"tier": 2, "id": "IncreasedLife7"}]}]})"));
     Watcher::pointer = [](HWND, POINT& p) { p = {mock::pointerX, 270}; return true; };
     // Another plugin's drawing in all three layers, over the tooltip (200,200 to 500,350) and beside it.
     auto draw = [&](Tooltip& p) {
@@ -140,6 +166,13 @@ static int pluginTests() {
         CHECK(p.opt.hide && !p.opt.outline && !p.opt.record && !p.watcher.record);
         for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); }
         CHECK(inside() == 0 && beside() == 8 && !lit(300, 197.5f));
+        // The tag of the modifier is drawn inside the tooltip, where everything else is hidden.
+        auto tagged = [&] { for (float x = 201; x < 221; x += 1) for (float y = 210; y < 240; y += 2) if (lit(x, y)) return true; return false; };
+        CHECK(p.watcher.found()[0].tags.size() == 1 && p.watcher.found()[0].tags[0].text == "T1" && tagged() && inside() == 0);
+        p.opt.tiers = false; p.apply(); draw(p); CHECK(!tagged() && inside() == 0);
+        p.opt.tiers = true; p.apply(); mock::rarity = 3;           // unique items have no tiers
+        for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(!tagged() && inside() == 0);
+        mock::rarity = 2; for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged());
         p.opt.outline = p.opt.record = true; p.apply();
         auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { draw(p); Sleep(10); } return done(); };
         CHECK(until([&] { return inside() == 0; }) && beside() == 8 && lit(300, 197.5f));   // hidden inside, kept beside, framed
@@ -212,9 +245,9 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.3.1");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.4.0");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, Atlas, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
 }
-int main() { return finderTests() || pluginTests(); }
+int main() { return tierTests() || finderTests() || pluginTests(); }

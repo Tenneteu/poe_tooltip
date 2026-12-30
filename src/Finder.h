@@ -7,6 +7,7 @@
 // Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
 #pragma once
 #include "Mask.h"
+#include "Tiers.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -25,6 +26,7 @@ struct Node {
 struct Found {
     uintptr_t id = 0, owner = 0;    // the tooltip, and the element it belongs to
     Rect rect, area;                // where they are
+    std::vector<Tag> tags;          // relative to the tooltip
 };
 // k: 1 at a screen height of 1440.
 inline bool tooltipSized(const Rect& r, float screenW, float screenH) {
@@ -73,6 +75,7 @@ class Links {
 public:
     int self = -1;          // where an element holds its own address, learned from known elements
     static constexpr int tooltip = 1432;    // where it holds the address of its tooltip, as of PoE2 1.0.1
+    static constexpr int entity = 0x4E0;    // and of its item, likewise
     static constexpr int kSize = 0x800;     // items lie this far apart in memory
 
     void learn(const std::vector<Node>& nodes, const ReadMemory& read) {

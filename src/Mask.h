@@ -48,6 +48,7 @@ struct Drawing { std::string name; int viewport = 0, commands = 0, vertices = 0,
 class Mask {
 public:
     bool describe = false;
+    const ImDrawList* keep = nullptr;   // this plugin's own drawing is not cut
     float px = 0, py = 0;               // the pointer
     std::vector<Drawing> drawings;      // of the last frame, while `describe` is on
     ~Mask() { detach(); }
@@ -98,7 +99,7 @@ private:
                 ++v;
             }
         }
-        for (auto* viewport : c->Viewports) for (auto* list : viewport->DrawDataP.CmdLists) for (auto& hole : m_holes) cutCommands(list, hole);
+        for (auto* viewport : c->Viewports) for (auto* list : viewport->DrawDataP.CmdLists) if (list != keep) for (auto& hole : m_holes) cutCommands(list, hole);
     }
 };
 }
