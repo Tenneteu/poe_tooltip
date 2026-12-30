@@ -44,7 +44,7 @@ public:
         m_wake.notify_all();
         if (m_thread.joinable()) m_thread.join();
         std::lock_guard lock(m_mutex);
-        m_found.clear(); m_window = {}; m_panel = {};
+        m_found.clear(); m_window = {}; m_panel = {}; m_panels.clear();
     }
     bool running() const { return m_thread.joinable(); }
     std::vector<Found> found() const { std::lock_guard lock(m_mutex); return m_found; }
@@ -52,6 +52,8 @@ public:
     Found window() const { std::lock_guard lock(m_mutex); return m_window; }
     // The Runeshape Combinations panel while it is open, id 0 otherwise.
     Found panel() const { std::lock_guard lock(m_mutex); return m_panel; }
+    // The other large panels of the game that are open.
+    std::vector<Found> panels() const { std::lock_guard lock(m_mutex); return m_panels; }
     void dumpIn(int ms) { m_dumpAt = GetTickCount64() + ms; }
     bool dumping() const { return record || m_dumpAt; }
     void setDrawings(const std::vector<Drawing>& d) { std::lock_guard lock(m_mutex); m_drawings = d; }
@@ -65,7 +67,7 @@ private:
     mutable std::mutex m_mutex;         // never held during a host call
     std::condition_variable m_wake;
     bool m_stop = false;
-    std::vector<Found> m_found;
+    std::vector<Found> m_found, m_panels;
     Found m_window, m_panel;
     std::vector<Drawing> m_drawings;
     std::atomic<int> m_faults{0}, m_written{0}, m_elements{0};
@@ -85,6 +87,8 @@ private:
     Found m_runes;                              // what was last published as the panel
     uintptr_t m_runesTitle = 0;                 // its title. The game keeps the panel when it is closed
     bool m_runesOpen = false;
+    std::vector<Found> m_large;                 // what was last published as the large panels
+    uint64_t m_largeAt = 0;
     std::vector<std::string> m_titles;
     bool m_told = false;                        // the host says which tooltip is up
     Found m_well;                               // what was last published as the window
@@ -96,7 +100,7 @@ private:
     void loop() {
         for (;;) {
             const bool ok = guarded(this);
-            if (!ok) { ++m_faults; publish({}); setWell({}); setRunes({}); m_names.clear(); forget(); }
+            if (!ok) { ++m_faults; publish({}); setWell({}); setRunes({}); setLarge({}); m_names.clear(); forget(); }
             std::unique_lock lock(m_mutex);
             if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen || m_told ? 25 : 90), [&] { return m_stop; })) return;
         }
@@ -115,10 +119,10 @@ private:
         const auto screen = g.GetScreenSize();
         POINT p{};
         if (!g.IsInGame() || !g.IsForeground() || g.IsMenuVisible() || screen.Height <= 0 || screen.Width <= 0 ||
-            !window || !pointer(window, p)) { publish({}); setWell({}); setRunes({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
+            !window || !pointer(window, p)) { publish({}); setWell({}); setRunes({}); setLarge({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
         const auto now = GetTickCount64();
         const auto area = static_cast<uint64_t>(g.GetAreaChangeCounter());
-        if (area != m_area) { m_area = area; m_names.clear(); setWell({}); setRunes({}); m_runesTitle = 0; forget(); }
+        if (area != m_area) { m_area = area; m_names.clear(); setWell({}); setRunes({}); setLarge({}); m_runesTitle = 0; forget(); }
         if (now - m_gridAt > 300) {
             // Is a bag, stash or shop on screen? The answer to the scan is taken on the next round.
             m_gridAt = now; m_grids.clear();
@@ -132,6 +136,7 @@ private:
         if (m_well.id && !shown(m_well.id)) setWell({});
         if (now - m_wellAt > (m_offers < 0 ? 1000u : 300u)) { m_wellAt = now; setWell(findWell(w, h)); }
         findRunes(now, w, h);
+        findLarge(now, w, h);
         std::vector<Found> found;
         const auto tip = m_ctx->Ui.ReadGameTooltip();
         m_told = tip.Status >= 0;
@@ -248,6 +253,22 @@ private:
             if (auto f = panelAround(nodes, static_cast<int>(i), w, h); f.id) { m_runesTitle = f.owner; m_runesOpen = true; setRunes(f); return; }
         }
         setRunes({});
+    }
+    void setLarge(const std::vector<Found>& f) { m_large = f; std::lock_guard lock(m_mutex); m_panels = f; }
+    void findLarge(uint64_t now, float w, float h) {
+        if (std::any_of(m_large.begin(), m_large.end(), [&](auto& f) { return !shown(f.id); })) {
+            auto left = m_large;
+            std::erase_if(left, [&](auto& f) { return !shown(f.id); });
+            setLarge(left);
+        }
+        if (now - m_largeAt < 300) return;
+        m_largeAt = now;
+        const auto nodes = walk(24, 6000);
+        auto panels = panelsIn(nodes, [&](size_t i) { return m_ctx->Ui.GetText(nodes[i].id); }, w, h);
+        // Runeshape Combinations has its own rule, which knows how far that panel is drawn.
+        if (m_runes.id) for (auto i = static_cast<int>(nodes.size()) - 1; i >= 0; --i) if (nodes[i].id == m_runes.id)
+            for (int a = i; a >= 0; a = nodes[a].parent) std::erase_if(panels, [&](auto& f) { return f.id == nodes[a].id; });
+        setLarge(panels);
     }
     void setWell(const Found& f) { m_well = f; std::lock_guard lock(m_mutex); m_window = f; }
     // The host says when modifiers are on offer, but not where. The window is the one that holds the item they are for.
@@ -419,6 +440,8 @@ private:
         j["item"] = std::move(item);
         j["well"] = {{"offers", m_offers}, {"id", hex(m_well.id)}, {"rect", box(m_well.rect)}};
         j["runeshape"] = {{"id", hex(m_runes.id)}, {"title", hex(m_runesTitle)}, {"rect", box(m_runes.rect)}};
+        j["panels"] = json::array();
+        for (auto& f : m_large) j["panels"].push_back({{"id", hex(f.id)}, {"rect", box(f.rect)}});
         const auto tip = ui.ReadGameTooltip();
         j["game_tooltip"] = {{"supported", tip.Supported}, {"status", tip.Status}, {"kind", static_cast<int>(tip.Kind)}, {"owner", hex(tip.Element)}, {"id", hex(tip.TooltipElement)}, {"entity", hex(tip.ItemEntity)},
             {"passive", tip.PassiveName}, {"has_rect", tip.Rect.ok}, {"rect", box({tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h})}, {"owner_rect", box({tip.ElementRect.x, tip.ElementRect.y, tip.ElementRect.w, tip.ElementRect.h})}};

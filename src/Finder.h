@@ -116,6 +116,45 @@ inline Found panelAround(const std::vector<Node>& nodes, int title, float screen
     }
     return best.id ? best : high;
 }
+
+// The large panels of the game that are open, by their shape: at the left or right edge and about as high as the screen,
+// or in the middle of the space that such panels leave free. Only the outermost element of each, and only with a text in
+// it, because the game keeps an empty one on screen all the time. Bags, stashes and shops are left out: other plugins
+// mark the items there. nodes: parents before their children. textOf: the text of nodes[i].
+inline std::vector<Found> panelsIn(const std::vector<Node>& nodes, const std::function<std::string(size_t)>& textOf, float screenW, float screenH) {
+    const float k = screenH / 1440, side = 887.4f * k;
+    auto shaped = [&](const Rect& r) {
+        const float tall = r.h / screenH, middle = r.x + r.w / 2;
+        if (std::abs(r.w - side) < side * .05f && tall > .7f && tall < 1.02f && std::abs(r.y) < screenH * .05f)
+            return std::abs(r.x) < screenW * .01f || std::abs(r.right() - screenW) < screenW * .01f;
+        if (r.w < 600 * k || r.h < 640 * k || r.w > screenW * .85f || tall > .95f || std::abs(r.y + r.h / 2 - screenH / 2) > screenH * .03f) return false;
+        for (float free : {screenW, screenW - side, screenW + side}) if (std::abs(middle - free / 2) < screenW * .01f) return true;
+        return false;
+    };
+    static const char* const others[] = {"stash_control", "container_layout", "TabContainer", "NPCBuyWindow", "GenericItemContainer", "chat_box", "PopupManager", "HUD", "notification_display"};
+    std::vector<Found> out;
+    std::vector<int> in(nodes.size(), -1);          // which panel an element belongs to
+    std::vector<char> text, other;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        auto& n = nodes[i];
+        if (n.parent >= 0) in[i] = in[n.parent];
+        const bool named = std::any_of(std::begin(others), std::end(others), [&](auto* s) { return n.name == s; });
+        if (in[i] == -1 && (named || (n.depth == 0 && n.ok && shaped(n.rect)))) in[i] = -2;     // nothing in it counts. The bag is a root of its own
+        if (in[i] == -1 && n.depth > 0 && n.ok && shaped(n.rect)) {
+            in[i] = static_cast<int>(out.size());
+            Found f; f.id = n.id; f.rect = n.rect;
+            out.push_back(f); text.push_back(0); other.push_back(0);
+        }
+        if (in[i] < 0) continue;
+        if (named) other[in[i]] = 1;
+        auto& t = text[in[i]];
+        auto& area = out[in[i]].rect;
+        if (!t && n.ok && area.contains(n.rect.x + n.rect.w / 2, n.rect.y + n.rect.h / 2)) t = !textOf(i).empty();
+    }
+    std::vector<Found> panels;
+    for (size_t i = 0; i < out.size(); ++i) if (text[i] && !other[i]) panels.push_back(out[i]);
+    return panels;
+}
 using ReadMemory = std::function<bool(uintptr_t, void*, size_t)>;
 class Links {
 public:

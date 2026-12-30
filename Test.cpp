@@ -68,12 +68,34 @@ static int finderTests() {
     for (size_t i = 0; i < book.size(); ++i) book[i].depth = static_cast<int>(i);
     CHECK(panelAround(book, 4, W, H).id == 3 && panelAround(book, 4, W, H).owner == 5);
     book[2].rect = book[3].rect = {}; CHECK(panelAround(book, 4, W, H).id == 2);
+    // Large panels, with places from the dump files.
+    struct Part { int parent; Rect r; const char* name; const char* text; };
+    auto panels = [&](const std::vector<Part>& parts, float w = 3440) {
+        std::vector<Node> n{node(1, {0, 0, w, H})};
+        for (auto& p : parts) { n.push_back(node(n.size() + 1, p.r, p.name, p.parent)); n.back().depth = n[p.parent].depth + 1; }
+        std::vector<uintptr_t> ids;
+        for (auto& f : panelsIn(n, [&](size_t i) { return std::string(i ? parts[i - 1].text : ""); }, w, H)) ids.push_back(f.id);
+        return ids;
+    };
+    using Ids = std::vector<uintptr_t>;
+    const Rect leftSide{0, 0, 887.4f, 1440}, row{20, 200, 300, 40};
+    CHECK(panels({{0, leftSide, "", ""}, {1, {7, 119, 873, 1030}, "", ""}, {2, row, "", "Garukhan Hold"}}) == Ids{2});         // the outermost only
+    CHECK(panels({{0, {0, 0, W, H}, "WorldScreen", ""}, {1, leftSide, "", ""}, {2, row, "", "Garukhan Hold"}}) == Ids{3});     // on the Atlas
+    CHECK(panels({{0, leftSide, "", ""}, {1, row, "", ""}}).empty());                                                       // always there, empty
+    CHECK(panels({{0, leftSide, "", ""}, {1, row, "", "Stash"}, {1, row, "client_area", ""}, {3, row, "stash_control", ""}}).empty());
+    CHECK(panels({{0, {3187.8f, 0, 887.4f, 1440}, "quest_selector", "Quests"}}).empty() && panels({{0, {2552.6f, 0, 887.4f, 1440}, "quest_selector", "Quests"}}) == Ids{2});
+    CHECK((panels({{0, {522.6f, 104.4f, 1507.5f, 1230.8f}, "", "Reserve Troops"}, {0, {763.3f, 151.2f, 1026, 1137.6f}, "", "I Want"}}) == Ids{2, 3}));
+    CHECK(panels({{0, {798.9f, 225, 954.9f, 1005.3f}, "NPCBuyWindow", "Buy or Sell"}, {0, {887.4f, 471.6f, 936, 576}, "chat_box", "Hello"}, {0, {887.4f, 0, 1665.2f, 1440}, "", "Alva"},
+                  {0, {0, 0, 2552.6f, 1440}, "", "Alva"}, {0, {2900.7f, 347.4f, 540, 397.8f}, "", "Map Objectives"}, {0, {1187.4f, 422, 630, 995.9f}, "", "Frozen Lake"}}).empty());
+    std::vector<Node> bag{node(1, {2552.6f, 0, 887.4f, H}), node(2, {2552.6f, 0, 887.4f, H}, "", 0)}; bag[1].depth = 1;
+    CHECK(panelsIn(bag, [](size_t) { return std::string("Inventory"); }, W, H).empty());
+    CHECK(panels({{0, {526, 104.4f, 1507.5f, 1230.8f}, "", "Reserve Troops"}}, 2560) == Ids{2});                             // a smaller screen
     std::cout << "PASS - rules for tooltips and windows\n";
     return 0;
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, told{-9};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, told{-9}, castles{0};
 const char* const itemPath = "Metadata/Items/Rings/FourRing1";
 const char* const modId = "IncreasedLife8";
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
@@ -81,7 +103,7 @@ constexpr uintptr_t tile = 0x200000, neighbour = tile + 0x800;      // items fol
 constexpr uintptr_t tipId = 0x300000, stale = 0x310000, hint = 0x320000;
 constexpr uintptr_t panel = 0x330000, map1 = 0x340000, map2 = 0x350000, mapTip = 0x360000, mapStale = 0x370000, mapLine = 0x380000, mapLine2 = 0x390000, screen = 0x3a0000, item = 0x3b0000;
 constexpr uintptr_t well = 0x3c0000, slot = 0x3d0000, choice = 0x3e0000, title = 0x3f0000, confirm = 0x400000, wellEntity = 0x500000;
-constexpr uintptr_t runePanel = 0x410000, runeTitle = 0x420000, runeRow = 0x430000, gem = 0x440000, gemLine = 0x450000;
+constexpr uintptr_t runePanel = 0x410000, runeTitle = 0x420000, runeRow = 0x430000, gem = 0x440000, gemLine = 0x450000, castleList = 0x460000, castle = 0x470000;
 int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     auto set = [&](float l, float o, float b, float e) { *x = l; *y = o; *w = b; *t = e; return 1; };
     switch (a) {
@@ -93,6 +115,8 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
     case runePanel: return set(200, 200, 300, 150);
+    case castleList: return set(0, 0, 370, 600);
+    case castle: return set(10, 80, 200, 20);
     case runeTitle: return set(300, 205, 100, 15);
     case runeRow: return set(210, 250, 280, 40);
     case gem: case gemLine: return set(510, 200, 220, 160);
@@ -120,9 +144,10 @@ HostAbi host(void* imgui) {
     h.inventory.enumerate = [](PsdkInventoryVisitorFn cb, void* u) { InventoryAbi i{}; i.inventory_id = 1; i.grid_valid = grid; i.cell_size = 50; cb(&i, u); };
     h.ui.get_ui_root = [] { return root; };
     h.ui.get_game_ui_root = [] { return game; };
-    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a != hidden && (a != well || (offers && wellShown)) && (a != runePanel || runes); };
+    h.ui.is_visible = [](uintptr_t a) -> int32_t { if (crash) *reinterpret_cast<volatile int*>(8) = 1; return a != hidden && (a != well || (offers && wellShown)) && (a != runePanel || runes) && (a != castleList || castles); };
     h.ui.enumerate_children = [](uintptr_t a, auto cb, void* u) {
-        if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); cb(well, 4, u); cb(runePanel, 5, u); }
+        if (a == root) { cb(game, 0, u); cb(hidden, 1, u); cb(tile, 2, u); cb(neighbour, 3, u); cb(well, 4, u); cb(runePanel, 5, u); cb(castleList, 6, u); }
+        if (a == castleList) cb(castle, 0, u);
         if (a == runePanel) { cb(runeTitle, 0, u); cb(runeRow, 1, u); }
         if (a == gem) cb(gemLine, 0, u);
         if (a == well) { cb(slot, 0, u); cb(choice, 1, u); cb(title, 2, u); cb(confirm, 3, u); }
@@ -138,7 +163,7 @@ HostAbi host(void* imgui) {
         return n;
     };
     h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
-    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == runeTitle ? "Runeshape Combinations" : a == runeRow ? "Skill Level 20: Verisium Manifestations" : a == gemLine ? "Verisium Manifestations" : a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
+    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castle ? "Garukhan Hold" : a == runeTitle ? "Runeshape Combinations" : a == runeRow ? "Skill Level 20: Verisium Manifestations" : a == gemLine ? "Verisium Manifestations" : a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; if (a == runeTitle) o->parent_addr = runePanel; o->valid = 1; return 1; };
     h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.inventory.read_item_path = [](uintptr_t a, char* b, size_t n) -> size_t { if (a != item) return 0; if (b && n) strcpy_s(b, n, itemPath); return strlen(itemPath) + 1; };
@@ -320,6 +345,23 @@ static int pluginTests() {
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.panel().id);
         mock::grid = 1; mock::runes = 0;
     }
+    {   // The castle list, a panel that only its shape tells: hidden from top to bottom but for the foreground, and kept beside it.
+        mock::grid = 0; mock::pointerX = 700;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        p.opt = {}; p.apply();
+        auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
+        for (int i = 0; i < 50; ++i) { draw(p); Sleep(10); CHECK(inside() == 4 && beside() == 8 && p.watcher.panels().empty()); }
+        mock::castles = 1; CHECK(until([&] { return inside() == 2; }) && beside() == 4 && lit(275, 150) && lit(415, 450) && !lit(225, 450) && !lit(335, 150));
+        mock::castles = 0; draw(p); CHECK(inside() == 4 && beside() == 8); CHECK(until([&] { return p.watcher.panels().empty(); }));
+        mock::castles = 1; CHECK(until([&] { return inside() == 2; }));
+        mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0;
+        CHECK(until([&] { return inside() == 2; }));
+        p.opt.hide = false; draw(p); CHECK(inside() == 4);
+        p.OnDisable(); ImGui::DestroyContext(c); CHECK(p.watcher.panels().empty());
+        mock::grid = 1; mock::castles = 0;
+    }
     {   // The host says which tooltip is up: no bag open, any pointer, gone in the same frame.
         mock::grid = 0; mock::pointerX = 700; mock::told = 0;
         auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -348,9 +390,9 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.8.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "0.9.0");
     FreeLibrary(dll);
-    std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
+    std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
 }
 int main() { return tierTests() || finderTests() || pluginTests(); }

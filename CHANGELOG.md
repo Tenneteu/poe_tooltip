@@ -2,6 +2,12 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 0.9.0
+
+- The Atlas overlay and the radar no longer cover the castle list. Beside the list they stay.
+- The same now applies to other large panels of the game at the left or right edge, and to large windows in the middle such as Reserve Troops and the Currency Exchange. Prices stay visible.
+- Bags, stashes and shops are left as they were, because other plugins mark items there.
+
 ## 0.8.0
 
 - Overlays are hidden behind every tooltip of the game, not only items: skill gems, passives, buffs and buttons as well, and without an open bag. Needs POEFixer 438 or later.
