@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -138,7 +139,7 @@ private:
 };
 
 struct TextLine { std::string text; float y = 0, h = 0, x = 0, w = 0; };
-struct Tag { std::string text; int best = 0; float x = 0, y = 0, h = 0; };     // at the left end of its line. best 0: the item level
+struct Tag { std::string text; int best = 0; float x = 0, y = 0, h = 0; };     // at the left end of its line. best 0: the item level, -1: damage per second
 
 // The item level, beside the line below the name, which says what kind of item it is. That line is short and centred, so
 // there is room. lines: in reading order. Nothing if the game shows the level itself, as it does with Alt.
@@ -155,6 +156,57 @@ inline std::vector<Tag> levelTag(const std::vector<TextLine>& lines, int level) 
     if (!name || level <= 0) return {};
     if (!at) at = name;
     return {{"iLvl " + std::to_string(level), 0, at->x - at->h * .3f, at->y, at->h}};
+}
+
+// The numbers behind the colon of a property, without its markup: "Cold Damage: <cold>{28-42}" gives 28 and 42. With
+// `whole`, three digits behind a point or comma belong to a thousand, which some regions write as 1.024.
+inline std::vector<double> valuesOf(const std::string& text, bool whole) {
+    std::vector<double> out;
+    auto digit = [&](size_t i) { return i < text.size() && text[i] >= '0' && text[i] <= '9'; };
+    size_t i = text.find(':');
+    for (i = i == std::string::npos ? text.size() : i + 1; i < text.size();) {
+        if (text[i] == '<') { const auto end = text.find('>', i); if (end != std::string::npos) { i = end + 1; continue; } }
+        if (!digit(i)) { ++i; continue; }
+        std::string number;
+        for (; i < text.size(); ++i) {
+            if (digit(i)) { number += text[i]; continue; }
+            if ((text[i] != '.' && text[i] != ',') || !digit(i + 1)) break;
+            if (whole && digit(i + 2) && digit(i + 3) && !digit(i + 4)) continue;
+            number += '.';
+        }
+        out.push_back(std::atof(number.c_str()));
+    }
+    return out;
+}
+// A weapon's physical and elemental damage per second, as the tooltip states damage and attacks, so quality, runes and
+// modifiers are in it. lines: in reading order, English.
+inline std::vector<Tag> damageTags(const std::vector<TextLine>& lines) {
+    const TextLine *name = nullptr, *at[2] = {};
+    double damage[2] = {}, attacks = 0;
+    for (auto& l : lines) {
+        const auto text = plain(l.text);
+        if (text.empty()) continue;
+        if (!name) name = &l;
+        if (std::abs(l.x + l.w / 2 - name->x - name->w / 2) >= 4) continue;      // another item beside it
+        if (text.starts_with("attacks per second:")) {
+            if (const auto v = valuesOf(l.text, false); !v.empty()) attacks = v[0];
+            break;                                                              // it stands below the damage
+        }
+        int kind = -1;
+        if (text.starts_with("physical damage:")) kind = 0;
+        for (auto* element : {"fire damage:", "cold damage:", "lightning damage:", "elemental damage:"}) if (text.starts_with(element)) kind = 1;
+        if (kind < 0) continue;
+        const auto v = valuesOf(l.text, true);
+        for (size_t i = 0; i + 1 < v.size(); i += 2) damage[kind] += (v[i] + v[i + 1]) / 2;
+        if (!at[kind]) at[kind] = &l;
+    }
+    std::vector<Tag> out;
+    for (int kind : {0, 1}) if (at[kind] && attacks > 0 && damage[kind] > 0) {
+        char text[48];
+        snprintf(text, sizeof(text), "%s %.1f", kind ? "eDPS" : "pDPS", damage[kind] * attacks);
+        out.push_back({text, -1, at[kind]->x - at[kind]->h * .3f, at[kind]->y, at[kind]->h});
+    }
+    return out;
 }
 
 // The game adds modifiers of the same kind up to one line. Its tag names them all, if one of them is chosen: "T1+T4".

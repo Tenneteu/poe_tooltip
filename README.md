@@ -1,8 +1,8 @@
 # Tooltip
 
-A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Prices, badges and the radar beside the tooltip stay visible. It also marks the tiers of an item's modifiers and shows the item level.
+A POEFixer plugin for Path of Exile 2 that hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Prices, badges and the radar beside the tooltip stay visible. It also marks the tiers of an item's modifiers and shows the item level and the damage per second of weapons.
 
-![Simulated demo: prices and radar lines cover an item's tooltip, then the plugin hides them behind it only. Good modifiers get T1 and T2 marks and the item level stands beside the item type, the settings show a checkbox for each tier and one for all, and the radar disappears behind the Runeshape Combinations panel and a skill gem's tooltip while the prices on the rows stay](docs/tooltip.gif)
+![Simulated demo: prices and radar lines cover an item's tooltip, then the plugin hides them behind it only. Good modifiers get T1 and T2 marks and the item level and a weapon's physical and elemental damage per second stand beside its first lines, the settings show a checkbox for each tier and one for all, and the radar disappears behind the Runeshape Combinations panel and a skill gem's tooltip while the prices on the rows stay](docs/tooltip.gif)
 
 ## Install
 
@@ -33,6 +33,14 @@ Magic and rare items show the tier beside each modifier on the normal tooltip, w
 
 Items that can have modifiers show their level beside the item type below the name, for example **iLvl 82**, without holding Alt. This also works on normal, unique and unidentified items, and in every language of the game. Waystones are left out. When the game shows the item level itself, the mark is hidden (English only).
 
+## Damage per second of weapons
+
+Weapons show **pDPS** (physical) and **eDPS** (fire, cold and lightning together) beside their damage lines. A dagger with 27-82 physical and 28-42 cold damage at 1.80 attacks per second has pDPS 98.1 and eDPS 63.0.
+
+- The values come from the tooltip itself, so quality, runes and modifiers are in them, as the weapon is now.
+- Chaos damage and critical hits are not counted.
+- The game must be in English.
+
 ## Settings
 
 | Setting | At first | What it does |
@@ -40,6 +48,7 @@ Items that can have modifiers show their level beside the item type below the na
 | Hide overlays behind tooltips and game windows | on | The places listed above |
 | Show the tiers of modifiers | on | With a checkbox for each of T1 to T9, for T10 and weaker, and for all tiers |
 | Show the item level | on | Beside the item type |
+| Show the damage per second of weapons | on | pDPS and eDPS beside the damage lines |
 | Show a blue frame around the tooltip | off | Shows which area is kept clear |
 | Write a dump file | off | For finding errors, see below |
 

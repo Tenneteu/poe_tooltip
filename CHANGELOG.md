@@ -2,6 +2,10 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 1.1.0
+
+- New option "Show the damage per second of weapons": weapon tooltips show the physical damage per second (pDPS) and the elemental one (eDPS, fire, cold and lightning together) beside the damage lines. It is on at first and needs the game in English.
+
 ## 1.0.1
 
 - The Atlas overlay is now hidden behind every window that you open on the Atlas, whatever its size and place. This includes the game's Bookmarks and Doryani's Science.

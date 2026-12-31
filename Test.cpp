@@ -36,6 +36,14 @@ static int tierTests() {
     t = levelTag(boots, 82); CHECK(t.size() == 1 && t[0].text == "iLvl 82" && !t[0].best && t[0].y == 88.2f && t[0].x < 484 && t[0].x > 470);
     CHECK(levelTag(boots, 0).empty() && levelTag({}, 82).empty() && levelTag({boots[0]}, 82)[0].y == 6.3f);
     boots.push_back({"Item Level: <valuedefault>{82}", 147, 29.7f, 440, 150}); CHECK(levelTag(boots, 82).empty());
+    // Damage per second: a dagger from a screenshot, 27-82 physical, 28-42 cold, 1.80 attacks.
+    std::vector<TextLine> dagger{{"Dragon Song", 6, 33, 340, 210}, {"Midnight Dirk", 39, 33, 340, 210}, {"Dagger", 88, 30, 402, 86}, {"[Physical|Physical] Damage: <augmented>{27-82}", 118, 30, 312, 266}, {"Cold Damage: <rgb(54,100,146)>{28-42}", 148, 30, 333, 224},
+        {"[Critical|Critical Hit] Chance: 17.00%", 178, 30, 283, 324}, {"Attacks per Second: <valuedefault>{1.80}", 208, 30, 305, 280}, {"Adds 28 to 42 Cold Damage", 400, 30, 100, 690}};
+    t = damageTags(dagger); CHECK(t.size() == 2 && t[0].text == "pDPS 98.1" && t[0].y == 118 && t[0].x < 312 && t[1].text == "eDPS 63.0" && t[1].y == 148 && t[1].best == -1);
+    dagger.insert(dagger.begin() + 5, {"Lightning Damage: 1-1.099", 160, 30, 333, 224}); dagger.insert(dagger.begin() + 6, {"Chaos Damage: 10-20", 165, 30, 333, 224});
+    t = damageTags(dagger); CHECK(t.size() == 2 && t[1].text == "eDPS 1053.0" && t[1].y == 148);      // together, at the first one, without chaos
+    CHECK(damageTags({dagger[0], dagger[3]}).empty() && damageTags({dagger[0], dagger[8]}).empty() && damageTags(boots).empty() && damageTags({}).empty());
+    t = damageTags({dagger[0], {"Elemental Damage: <fire>{10-20}, <cold>{30-40}", 100, 30, 345, 200}, dagger[8]}); CHECK(t.size() == 1 && t[0].text == "eDPS 90.0");
     Tiers none("missing"); TieredMod m{"Life9"}; CHECK(none.classOf("x").empty()); none.look("Rings", m); CHECK(!m.tier);
     std::cout << "PASS - modifier tiers\n";
     return 0;
@@ -117,7 +125,7 @@ static int finderTests() {
 }
 
 namespace mock {
-std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, told{-9}, castles{0}, marks{0};
+std::atomic<int> menu{0}, crash{0}, offset{1432}, pointerX{550}, grid{1}, atlas{0}, rarity{2}, offers{0}, wellItem{1}, wellShown{1}, runes{0}, told{-9}, castles{0}, marks{0}, weapon{0};
 const char* const itemPath = "Metadata/Items/Rings/FourRing1";
 const char* const modId = "IncreasedLife8";
 constexpr uintptr_t root = 0x100000, game = 0x110000, line = 0x120000, hidden = 0x130000, line2 = 0x140000;
@@ -185,7 +193,7 @@ HostAbi host(void* imgui) {
         return n;
     };
     h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
-    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castle ? "Garukhan Hold" : a == runeTitle ? "Runeshape Combinations" : a == runeRow ? "Skill Level 20: Verisium Manifestations" : a == gemLine ? "Verisium Manifestations" : a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
+    h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castle ? "Garukhan Hold" : a == runeTitle ? "Runeshape Combinations" : a == runeRow ? "Skill Level 20: Verisium Manifestations" : a == gemLine ? "Verisium Manifestations" : a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line && weapon ? "Physical Damage: 10-20\nAttacks per Second: 2.00" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; if (a == runeTitle) o->parent_addr = runePanel; o->valid = 1; return 1; };
     h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.inventory.read_item_path = [](uintptr_t a, char* b, size_t n) -> size_t { if (a != item) return 0; if (b && n) strcpy_s(b, n, itemPath); return strlen(itemPath) + 1; };
@@ -285,6 +293,8 @@ static int pluginTests() {
         p.opt.chosen = kBestTiers; p.apply(); mock::rarity = 3;           // unique items have no tiers
         for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(!tagged() && inside() == 0);
         p.opt.level = true; p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged() && p.watcher.found()[0].tags.size() == 1);    // but a level
+        p.opt.level = false; p.apply(); mock::weapon = 1; for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged() && inside() == 0 && p.watcher.found()[0].tags.size() == 1 && p.watcher.found()[0].tags[0].text == "pDPS 30.0");
+        p.opt.damage = false; draw(p); CHECK(!tagged()); p.apply(); for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(p.watcher.found()[0].tags.empty()); mock::weapon = 0; p.opt.damage = true;
         p.opt.level = false; p.apply(); p.SaveSettings(); { std::ifstream in(p.file(), std::ios::binary); CHECK(json::parse(in)["show_item_level"] == false); }
         mock::rarity = 2; for (int i = 0; i < 40; ++i) { draw(p); Sleep(10); } CHECK(tagged());
         p.watcher.dumpIn(100000); draw(p); draw(p);        // the pointer already rests, so the first file follows at once: have the drawings listed before
@@ -442,7 +452,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.0.1");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.1.0");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

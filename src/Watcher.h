@@ -25,7 +25,7 @@ inline bool writeFile(const std::filesystem::path& file, const std::string& text
 }
 class Watcher {
 public:
-    std::atomic<bool> record{false}, tiers{true}, level{true};
+    std::atomic<bool> record{false}, tiers{true}, level{true}, damage{true};
     std::atomic<unsigned> chosen{kBestTiers};       // which tiers get a tag
     static inline std::filesystem::path tables;     // for tests. Otherwise POEFixer's own folder
     static inline bool (*pointer)(HWND, POINT&) = [](HWND window, POINT& p) { return GetCursorPos(&p) && ScreenToClient(window, &p); };
@@ -146,7 +146,7 @@ private:
             // Where it is, the overlay asks in every frame. Here only the tags are made.
             const Rect r{tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h}, area{tip.ElementRect.x, tip.ElementRect.y, tip.ElementRect.w, tip.ElementRect.h};
             if (tip.Shown && tip.TooltipElement && tip.Rect.ok && tooltipSized(r, w, h))
-                found = {{tip.TooltipElement, tip.Element, r, area, (tiers || level) && tip.ItemEntity ? tags(tip.Element, tip.TooltipElement, r, tip.ItemEntity) : std::vector<Tag>(), true}};
+                found = {{tip.TooltipElement, tip.Element, r, area, (tiers || level || damage) && tip.ItemEntity ? tags(tip.Element, tip.TooltipElement, r, tip.ItemEntity) : std::vector<Tag>(), true}};
         } else if (m_gridOpen) {
             // First only what lies at the pointer: a big list elsewhere, such as the passive tree, cannot crowd it out.
             found = follow(walk(24, 4000, &p), px, py, w, h);
@@ -310,7 +310,7 @@ private:
             if (std::none_of(parts.begin(), parts.end(), [&](auto& n) { return !m_ctx->Ui.GetText(n.id).empty(); })) return {};
             m_accepted = id;
         }
-        return {id, owner.id, r, owner.rect, tiers || level ? tags(owner.id, id, r, itemOf(owner.id)) : std::vector<Tag>()};
+        return {id, owner.id, r, owner.rect, tiers || level || damage ? tags(owner.id, id, r, itemOf(owner.id)) : std::vector<Tag>()};
     }
     // Texts and modifiers are read again a few times a second: the game fills a tooltip after it appears, and items change.
     uintptr_t itemOf(uintptr_t owner) const { uintptr_t e = 0; return readMemory(owner + Links::entity, &e, sizeof(e)) ? e : 0; }
@@ -338,7 +338,7 @@ private:
             m_item.mods.push_back(std::move(t));
         }
         const unsigned wanted = chosen;
-        if (!level && std::none_of(m_item.mods.begin(), m_item.mods.end(), [&](auto& m) { return m.marked(wanted); })) return {};
+        if (!level && !damage && std::none_of(m_item.mods.begin(), m_item.mods.end(), [&](auto& m) { return m.marked(wanted); })) return {};
         std::vector<TextLine> lines;
         for (auto& n : subtree({id}, 8, 400)) {
             if (!n.ok) continue;
@@ -356,6 +356,7 @@ private:
         std::stable_sort(lines.begin(), lines.end(), [](auto& a, auto& b) { return a.y < b.y; });
         m_item.tags = tagsFor(lines, m_item.mods, wanted);
         if (level) for (auto& t : levelTag(lines, m_item.level)) m_item.tags.push_back(t);
+        if (damage) for (auto& t : damageTags(lines)) m_item.tags.push_back(t);
         return m_item.tags;
     }
     // The visible elements below the roots, the topmost parent included.
