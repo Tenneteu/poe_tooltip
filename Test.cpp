@@ -118,7 +118,10 @@ static int finderTests() {
     CHECK(a.size() == 1 && a[0].id == 15 && a[0].rect.y == 90 && a[0].rect.bottom() == 590 && a[0].rect.right() == 790);
     a = onAtlas({{8, {0, 324, .9f, .9f}, "", ""}, {14, {0, 324, 800, 690}, "", ""}, {15, {276, 290, 250, 30}, "", "Doryani's Science"}, {15, {800, 345, 95, 85}, "", ""}, {15, {300, 324, 400, 2000}, "", ""}});
     CHECK(a.size() == 1 && a[0].rect.x == 0 && a[0].rect.y == 290 && a[0].rect.right() == 895);                 // with its header and tabs
-    CHECK(onAtlas({{1, {1187, 422, 630, 996}, "", ""}, {14, {1400, 440, 170, 55}, "", "Frozen Lake"}, {14, {1500, 529, 0, 0}, "conquerors_faction", ""}}).empty());    // a map's box
+    CHECK(onAtlas({{1, {1187, 422, 630, 996}, "", ""}, {14, {1400, 440, 170, 55}, "", "Frozen Lake"}, {14, {1500, 529, 0, 0}, "conquerors_faction", ""}}).empty());    // the box of the map under the pointer
+    a = onAtlas({{1, {1187, 422, 630, 996}, "", ""}, {14, {1187, 422, 630, 996}, "", ""}, {15, {1418, 440, 169, 56}, "", "Frozen Lake"}, {15, {1502, 529, 0, 0}, "conquerors_faction", ""}, {14, {1781, 503, 18, 18}, "", ""}});
+    CHECK(a.size() == 1 && a[0].id == 15 && a[0].rect.y == 422 && a[0].rect.h == 996 && a[0].rect.w == 630);     // the window that a click on the map opens
+    CHECK(onAtlas({{1, {1187, 422, 630, 496}, "", ""}, {14, {1418, 440, 169, 56}, "", "Recruitment Outpost"}, {14, {1200, 529, 94, 81}, "tower_mod_text_scrollable_frame", ""}}).size() == 1);     // a window with troops
     CHECK(onAtlas({{0, {0, 0, 887.4f, 1440}, "", "Stash"}, {14, {19, 119, 849, 933}, "stash_control", ""}}).empty() && onAtlas({{1, {900, 300, 800, 700}, "", ""}}).empty());
     // A stash tab that scrolls: the page as in the dump files, the list as in a screenshot.
     auto stash = [&](std::vector<Part> parts) {
@@ -538,7 +541,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.2.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.2.1");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, scrolled stash tab, fixed interface of the Atlas, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

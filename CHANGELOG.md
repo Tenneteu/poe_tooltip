@@ -2,6 +2,10 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 1.2.1
+
+- Fixed: the window that opens with a click on a map, such as Recruitment Outpost, was only kept clear while the pointer was on that map. Map names and lines now stay hidden behind it wherever the pointer is. The same goes for other Atlas windows that show troops.
+
 ## 1.2.0
 
 - On the Atlas, map names, icons and route lines no longer run over the game's own interface: the title and act buttons, the button columns at both sides, the life and mana globes, flasks, skills and the army bar.

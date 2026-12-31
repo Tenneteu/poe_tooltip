@@ -189,19 +189,24 @@ inline std::vector<Found> atlasWindowsIn(const std::vector<Node>& nodes, const s
         std::fill(in.begin(), in.end(), char(0));
         in[i] = 1;
         Rect area = sized ? n.rect : Rect{};
-        bool box = false, item = false;
+        bool box = false, item = false, text = false;
         for (size_t c = i + 1; c < nodes.size(); ++c) {
             auto& child = nodes[c];
             if (child.parent < 0 || !in[child.parent]) continue;
             in[c] = 1;
             item |= notAPanel(child.name);
-            box |= child.name == "conquerors_faction" || child.name == "tower_mod_text_scrollable_frame";
+            box |= child.name == "conquerors_faction";
             if (!sized && child.ok && child.rect.w > 4 && child.rect.h > 4) if (const auto s = onScreen(child.rect); s.w > 0 && s.h > 0) area = join(area, s);
         }
-        // The box with a map's details stays marked as visible after it is gone. It is found by the map under the pointer.
+        // The details of a map are shown twice: in a box while the pointer is on the map, which is found by that map, and in
+        // the window that a click opens. Only the window has a button to close it, in the corner at the top right.
+        if (box) for (size_t c = i + 1; c < nodes.size() && box; ++c) {
+            auto& r = nodes[c].rect;
+            const float x = r.x + r.w / 2, y = r.y + r.h / 2;
+            if (in[c] && nodes[c].ok && r.w >= 12 * k && r.w <= 45 * k && std::abs(r.w - r.h) < 3 * k && x > area.right() - 60 * k && x < area.right() && y > area.y && y < area.y + 120 * k) { box = false; text = true; }
+        }
         if (item || box) { done[i] = n.depth > 1 || item; continue; }
         if (!shaped(area)) continue;
-        bool text = false;
         Rect all = area;
         for (size_t c = i; c < nodes.size(); ++c) {
             auto& r = nodes[c].rect;
