@@ -469,7 +469,7 @@ private:
         j["game_tooltip"] = {{"supported", tip.Supported}, {"status", tip.Status}, {"kind", static_cast<int>(tip.Kind)}, {"owner", hex(tip.Element)}, {"id", hex(tip.TooltipElement)}, {"entity", hex(tip.ItemEntity)},
             {"passive", tip.PassiveName}, {"has_rect", tip.Rect.ok}, {"rect", box({tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h})}, {"owner_rect", box({tip.ElementRect.x, tip.ElementRect.y, tip.ElementRect.w, tip.ElementRect.h})}};
         j["drawings"] = json::array();
-        for (auto& d : drawings) j["drawings"].push_back({{"name", d.name}, {"viewport", d.viewport}, {"commands", d.commands}, {"vertices", d.vertices}, {"near_pointer", d.nearPointer}});
+        for (auto& d : drawings) j["drawings"].push_back({{"name", d.name}, {"viewport", d.viewport}, {"commands", d.commands}, {"vertices", d.vertices}, {"near_pointer", d.nearPointer}, {"tables", d.tables}});
         // What lies under the pointer, and what each of these elements refers to at the known place.
         const ReadMemory read = [this](uintptr_t a, void* b, size_t n) { return readMemory(a, b, n); };
         j["under"] = json::array();

@@ -488,6 +488,41 @@ static int pluginTests() {
         mock::atlas = 0; CHECK(until([&] { return inside() == 4; }) && p.watcher.fixed().rects.empty());
         p.OnDisable(); ImGui::DestroyContext(c); mock::grid = 1; mock::castles = 0;
     }
+    {   // The Rumours table over the box of a map: it stays with its text in every layer of the Atlas overlay, map names and lines go.
+        mock::grid = 0; mock::pointerX = 550; mock::castles = 4;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        p.opt = {}; p.apply();
+        int layer = 0; bool table = true;
+        auto frame = [&] {
+            ImGui::NewFrame();
+            auto* b = ImGui::GetBackgroundDrawList();
+            b->AddLine({150, 190}, {520, 360}, IM_COL32(20, 20, 20, 255), 2.5f);        // a dark route line, as large as a table
+            b->AddRectFilled({205, 320}, {290, 344}, IM_COL32(10, 10, 10, 230), 5); b->AddText({210, 325}, ~0u, "Ice Cave");
+            ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize({800, 600});
+            ImGui::Begin(layer == 3 ? "someone else" : "##AtlasRumours", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+            auto* t = layer == 0 ? b : layer == 1 ? ImGui::GetForegroundDrawList() : ImGui::GetWindowDrawList();
+            if (table) {
+                t->AddRectFilled({300, 215}, {440, 260}, IM_COL32(13, 18, 28, 240), 6); t->AddRect({300, 215}, {440, 260}, ~0u, 6);
+                t->AddLine({306, 232}, {434, 232}, ~0u); t->AddText({306, 217}, ~0u, "Rumours: 5"); t->AddText({306, 238}, ~0u, "D  Oil");
+            }
+            b->AddRectFilled({380, 300}, {460, 324}, IM_COL32(10, 10, 10, 230), 5);     // a name drawn after it
+            ImGui::End();
+            p.DrawUI(); ImGui::Render();
+        };
+        auto until = [&](auto done) { frame(); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); frame(); } return done(); };
+        for (int i = 0; i < 30; ++i) { frame(); Sleep(10); } CHECK(lit(370, 250) && lit(230, 330));
+        mock::atlas = 1;
+        for (layer = 0; layer < 3; ++layer) {
+            CHECK(until([&] { return !lit(230, 330) && !lit(400, 312) && !p.watcher.fixed().rects.empty() && lit(370, 250); }));
+            CHECK(lit(303, 220) && lit(420, 232) && lit(436, 256) && !lit(335, 275) && lit(160, 194.6f));
+            for (auto* dl : ImGui::GetDrawData()->CmdLists) for (auto& cmd : dl->CmdBuffer) CHECK(!cmd.UserCallbackData);
+        }
+        layer = 3; frame(); CHECK(!lit(370, 250));                                      // no table of the Atlas overlay
+        layer = 0; table = false; frame(); CHECK(!lit(370, 250) && !lit(230, 330));
+        p.OnDisable(); ImGui::DestroyContext(c); mock::grid = 1; mock::castles = 0; mock::atlas = 0;
+    }
     {   // Cutting many holes shape by shape: what is left is what was there, but for the holes.
         auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {3440, 1440}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         std::vector<Rect> holes; for (int i = 0; i < 12; ++i) for (int k = 0; k < 11; ++k) holes.push_back({200.f + i * 230 + (k - 5) * (k - 5), 300.f + k * 8, 80.f - 2 * (k - 5) * (k - 5), 8});
@@ -541,7 +576,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.2.1");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.2.2");
     FreeLibrary(dll);
     std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, scrolled stash tab, fixed interface of the Atlas, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;

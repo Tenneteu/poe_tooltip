@@ -18,6 +18,8 @@ In POEFixer choose **Add from GitHub** and enter `https://github.com/Tenneteu/po
 - **Every window on the Atlas,** whatever its size and place, such as Bookmarks or Doryani's Science.
 - **The interface that always lies on the Atlas:** the title with the act buttons, the button columns at both sides, the globes, flasks and skills, and the army. The cut follows their shape, so the Atlas overlay stays right up to the globes.
 
+The tables of the Atlas overlay, such as Rumours, stay on top of all this.
+
 Behind these panels and windows, prices and the windows of other plugins stay. Bags, stashes and shops are left out, because other plugins mark items there. Only in stash tabs that scroll, such as Gems, the prices of items scrolled out of view are hidden.
 
 This works for the drawing of every plugin, and for the map names and lines of POEFixer's own Atlas overlay. The other plugins need no changes. While the POEFixer menu is open, nothing is hidden.

@@ -2,6 +2,10 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 1.2.2
+
+- Fixed: the Rumours table of the Atlas overlay was hidden behind the game's box for the same place, such as Uncharted Waters. It now stays on top of that box, while map names, icons and lines are still hidden there.
+
 ## 1.2.1
 
 - Fixed: the window that opens with a click on a map, such as Recruitment Outpost, was only kept clear while the pointer was on that map. Map names and lines now stay hidden behind it wherever the pointer is. The same goes for other Atlas windows that show troops.

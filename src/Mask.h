@@ -21,12 +21,16 @@ struct Rect {
     bool covers(const Rect& o) const { return o.x >= x - 1 && o.y >= y - 1 && o.right() <= right() + 1 && o.bottom() <= bottom() + 1; }
 };
 
+// Commands with this mark are not cut. Renderers look at the data only together with a callback.
+inline char keptMark;
+inline bool isKept(const ImDrawCmd& cmd) { return !cmd.UserCallback && cmd.UserCallbackData == &keptMark; }
+
 inline void cutCommands(ImDrawList* list, const Rect& hole) {
     ImVector<ImDrawCmd> out;
     bool changed = false;
     for (auto& cmd : list->CmdBuffer) {
         const ImVec4 c = cmd.ClipRect;
-        if (cmd.UserCallback || c.x >= hole.right() || c.z <= hole.x || c.y >= hole.bottom() || c.w <= hole.y) { out.push_back(cmd); continue; }
+        if (cmd.UserCallback || isKept(cmd) || c.x >= hole.right() || c.z <= hole.x || c.y >= hole.bottom() || c.w <= hole.y) { out.push_back(cmd); continue; }
         changed = true;
         auto part = [&](float x0, float y0, float x1, float y1) {
             if (x1 <= x0 || y1 <= y0) return;
@@ -94,7 +98,7 @@ inline void cutShapes(ImDrawList* list, const std::vector<Rect>& holes) {
     };
     for (auto& cmd : list->CmdBuffer) {
         const Rect clip{cmd.ClipRect.x, cmd.ClipRect.y, cmd.ClipRect.z - cmd.ClipRect.x, cmd.ClipRect.w - cmd.ClipRect.y};
-        if (cmd.UserCallback || std::none_of(holes.begin(), holes.end(), [&](auto& h) { return overlap(h, clip); })) { out.push_back(cmd); continue; }
+        if (cmd.UserCallback || isKept(cmd) || std::none_of(holes.begin(), holes.end(), [&](auto& h) { return overlap(h, clip); })) { out.push_back(cmd); continue; }
         const unsigned end = cmd.IdxOffset + cmd.ElemCount;
         bool open = false;                              // the last command holds the whole shapes just before
         for (unsigned i = cmd.IdxOffset; i + 2 < end;) {
@@ -134,6 +138,49 @@ inline void cutShapes(ImDrawList* list, const std::vector<Rect>& holes) {
     list->CmdBuffer.swap(out);
 }
 
+// The tables that the Atlas overlay shows for the place under the pointer, such as Rumours: puts them into commands of
+// their own and marks these. A table is a large dark box, and what follows it and lies inside (its frame, lines and
+// text). The names of maps are far smaller. k: 1 at a screen height of 1440. Returns how many there are.
+inline int keepTables(ImDrawList* list, float k) {
+    ImVector<ImDrawCmd> out;
+    Rect box;
+    int count = 0;
+    for (auto& cmd : list->CmdBuffer) {
+        if (cmd.UserCallback) { out.push_back(cmd); box = {}; continue; }
+        const unsigned end = cmd.IdxOffset + cmd.ElemCount;
+        int open = -1;                                  // what the last command holds: 1 a table, 0 anything else
+        for (unsigned i = cmd.IdxOffset; i + 2 < end;) {
+            const unsigned from = i;
+            const Rect shape = nextShape(list, cmd, i, end);
+            // One dark color all over. A line across the same space is not.
+            auto filled = [&](float px, float py) {
+                const ImVec2 p(shape.x + shape.w * px + .7f, shape.y + shape.h * py + .3f);
+                for (unsigned t = from; t < i; t += 3) {
+                    const ImDrawVert* v[3];
+                    for (unsigned n = 0; n < 3; ++n) v[n] = &list->VtxBuffer[cmd.VtxOffset + list->IdxBuffer[t + n]];
+                    if (!ImTriangleContainsPoint(v[0]->pos, v[1]->pos, v[2]->pos, p)) continue;
+                    const ImVec4 c = ImGui::ColorConvertU32ToFloat4(v[0]->col);
+                    return v[0]->uv.x == v[1]->uv.x && v[0]->uv.y == v[1]->uv.y && v[0]->uv.x == v[2]->uv.x && v[0]->uv.y == v[2]->uv.y && c.w > .4f && std::max({c.x, c.y, c.z}) < .3f;
+                }
+                return false;
+            };
+            const bool table = shape.w >= 180 * k && shape.h >= 45 * k && shape.w >= shape.h * 1.2f && shape.w <= 1000 * k && shape.h <= 700 * k &&
+                               filled(.5f, .5f) && filled(.2f, .25f) && filled(.8f, .25f) && filled(.2f, .75f) && filled(.8f, .75f);
+            const bool inside = box.w > 0 && shape.x >= box.x - 4 && shape.y >= box.y - 4 && shape.right() <= box.right() + 4 && shape.bottom() <= box.bottom() + 4;
+            if (!inside) { box = table ? shape : Rect{}; count += table; }
+            const int now = inside || table;
+            if (now == open) { out.back().ElemCount += i - from; continue; }
+            auto part = cmd;
+            part.IdxOffset = from; part.ElemCount = i - from;
+            if (now) part.UserCallbackData = &keptMark;
+            out.push_back(part);
+            open = now;
+        }
+    }
+    if (count) list->CmdBuffer.swap(out);
+    return count;
+}
+
 // A panel of the game. What belongs to the world behind it is cut there, what plugins add to its rows stays.
 struct Behind { Rect rect; std::vector<Rect> rows; };
 
@@ -154,7 +201,7 @@ inline void cutAround(ImDrawList* list, const Behind& hole) {
     for (auto& cmd : list->CmdBuffer) {
         const ImVec4 c = cmd.ClipRect;
         const Rect& h = hole.rect;
-        if (cmd.UserCallback || c.x >= h.right() || c.z <= h.x || c.y >= h.bottom() || c.w <= h.y) { out.push_back(cmd); box = {}; continue; }
+        if (cmd.UserCallback || isKept(cmd) || c.x >= h.right() || c.z <= h.x || c.y >= h.bottom() || c.w <= h.y) { out.push_back(cmd); box = {}; continue; }
         ImDrawCmd whole = cmd;
         auto part = [&](float x0, float y0, float x1, float y1) {
             if (x1 <= x0 || y1 <= y0) return;
@@ -197,7 +244,7 @@ inline void cutAround(ImDrawList* list, const Behind& hole) {
 }
 
 // What a list of drawings holds, for the dump files: tells whether someone draws into this context at all.
-struct Drawing { std::string name; int viewport = 0, commands = 0, vertices = 0, nearPointer = 0; };
+struct Drawing { std::string name; int viewport = 0, commands = 0, vertices = 0, nearPointer = 0, tables = 0; };
 
 class Mask {
 public:
@@ -206,6 +253,7 @@ public:
     float px = 0, py = 0;               // the pointer
     std::vector<Rect> outside;          // cut from the two layers that all plugins share, but from no window
     std::vector<Rect> fixed;            // cut like `behind`: the parts of the game's interface that always lie on the Atlas
+    float tables = 0;                   // keep the tables of the Atlas overlay, at this scale. 0: do not
     std::vector<Drawing> drawings;      // of the last frame, while `describe` is on
     ~Mask() { detach(); }
     // From DrawUI, with the overlay's context current. The holes count for this frame only.
@@ -267,11 +315,16 @@ private:
         }
         for (auto* viewport : c->Viewports) for (auto* list : viewport->DrawDataP.CmdLists) {
             if (list == keep) continue;
+            const char* name = list->_OwnerName ? list->_OwnerName : "";
+            const bool kept = tables > 0 && (!strcmp(name, "##Background") || !strcmp(name, "##Foreground") || strstr(name, "Atlas") || strstr(name, "atlas") || strstr(name, "umour")) && keepTables(list, tables);
+            if (kept && describe) for (auto& d : drawings) if (d.name == name) d.tables = 1;
             for (auto& hole : m_holes) cutCommands(list, hole);
             if (list->_OwnerName && (!strcmp(list->_OwnerName, "##Foreground") || !strcmp(list->_OwnerName, "##Background"))) for (auto& hole : outside) cutCommands(list, hole);
-            if ((m_behind.empty() && fixed.empty()) || !ofTheWorld(c, list)) continue;
-            cutShapes(list, fixed);
-            for (auto& hole : m_behind) hole.rows.empty() ? cutCommands(list, hole.rect) : cutAround(list, hole);
+            if ((!m_behind.empty() || !fixed.empty()) && ofTheWorld(c, list)) {
+                cutShapes(list, fixed);
+                for (auto& hole : m_behind) hole.rows.empty() ? cutCommands(list, hole.rect) : cutAround(list, hole);
+            }
+            if (kept) for (auto& cmd : list->CmdBuffer) if (isKept(cmd)) cmd.UserCallbackData = nullptr;
         }
     }
 };
