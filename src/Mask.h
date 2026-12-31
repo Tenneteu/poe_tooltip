@@ -43,6 +43,97 @@ inline void cutCommands(ImDrawList* list, const Rect& hole) {
     if (changed) list->CmdBuffer.swap(out);
 }
 
+// The next shape of a draw command from index i on, which moves behind it. Shapes follow each other, and each has
+// vertices of its own.
+inline Rect nextShape(const ImDrawList* list, const ImDrawCmd& cmd, unsigned& i, unsigned end) {
+    const unsigned from = i;
+    unsigned last = 0;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (; i + 2 < end; i += 3) {
+        unsigned lowest = ~0u, highest = 0;
+        for (unsigned k = 0; k < 3; ++k) { const unsigned v = list->IdxBuffer[i + k]; lowest = std::min(lowest, v); highest = std::max(highest, v); }
+        if (i != from && lowest > last) break;
+        last = std::max(last, highest);
+        for (unsigned k = 0; k < 3; ++k) {
+            const auto& v = list->VtxBuffer[cmd.VtxOffset + list->IdxBuffer[i + k]];
+            x0 = std::min(x0, v.pos.x); y0 = std::min(y0, v.pos.y); x1 = std::max(x1, v.pos.x); y1 = std::max(y1, v.pos.y);
+        }
+    }
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+inline bool overlap(const Rect& a, const Rect& b) { return a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom(); }
+// Whether a triangle reaches into a rectangle: unless a line along one of its sides or the rectangle's keeps them apart.
+inline bool reaches(const ImVec2 (&t)[3], const Rect& r) {
+    if (std::max({t[0].x, t[1].x, t[2].x}) <= r.x || std::min({t[0].x, t[1].x, t[2].x}) >= r.right() ||
+        std::max({t[0].y, t[1].y, t[2].y}) <= r.y || std::min({t[0].y, t[1].y, t[2].y}) >= r.bottom()) return false;
+    const ImVec2 corners[4]{{r.x, r.y}, {r.right(), r.y}, {r.x, r.bottom()}, {r.right(), r.bottom()}};
+    for (int i = 0; i < 3; ++i) {
+        const auto &a = t[i], &b = t[(i + 1) % 3], &c = t[(i + 2) % 3];
+        auto side = [&](const ImVec2& p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); };
+        const float own = side(c);
+        if (own != 0 && std::all_of(std::begin(corners), std::end(corners), [&](auto& p) { return side(p) * own <= 0; })) return false;
+    }
+    return true;
+}
+// Like cutCommands for many small holes. That would draw everything again for each part around them, so here only the
+// shapes that reach into a hole are split, and only into the parts that they reach.
+inline void cutShapes(ImDrawList* list, const std::vector<Rect>& holes) {
+    if (holes.empty()) return;
+    ImVector<ImDrawCmd> out;
+    std::vector<Rect> parts, next;
+    // Most shapes are nowhere near a hole. A coarse grid tells that quickly.
+    constexpr int kCells = 128;
+    constexpr float kCell = 64;
+    static thread_local bool nearHole[kCells][kCells];
+    memset(nearHole, 0, sizeof(nearHole));
+    auto cell = [](float v) { return static_cast<int>(std::clamp(v / kCell, 0.f, kCells - 1.f)); };
+    for (auto& h : holes) for (int y = cell(h.y); y <= cell(h.bottom()); ++y) for (int x = cell(h.x); x <= cell(h.right()); ++x) nearHole[y][x] = true;
+    auto close = [&](const Rect& r) {
+        for (int y = cell(r.y), y1 = cell(r.bottom()), x1 = cell(r.right()); y <= y1; ++y) for (int x = cell(r.x); x <= x1; ++x) if (nearHole[y][x]) return true;
+        return false;
+    };
+    for (auto& cmd : list->CmdBuffer) {
+        const Rect clip{cmd.ClipRect.x, cmd.ClipRect.y, cmd.ClipRect.z - cmd.ClipRect.x, cmd.ClipRect.w - cmd.ClipRect.y};
+        if (cmd.UserCallback || std::none_of(holes.begin(), holes.end(), [&](auto& h) { return overlap(h, clip); })) { out.push_back(cmd); continue; }
+        const unsigned end = cmd.IdxOffset + cmd.ElemCount;
+        bool open = false;                              // the last command holds the whole shapes just before
+        for (unsigned i = cmd.IdxOffset; i + 2 < end;) {
+            const unsigned from = i;
+            const Rect shape = nextShape(list, cmd, i, end);
+            auto reached = [&](const Rect& r) {
+                for (unsigned t = from; t < i; t += 3) {
+                    ImVec2 p[3];
+                    for (unsigned k = 0; k < 3; ++k) p[k] = list->VtxBuffer[cmd.VtxOffset + list->IdxBuffer[t + k]].pos;
+                    if (reaches(p, r)) return true;
+                }
+                return false;
+            };
+            bool whole = true;
+            if (close(shape)) for (auto& h : holes) {
+                if (!overlap(h, shape) || !overlap(h, clip) || !reached(h)) continue;
+                if (whole) { parts.assign(1, clip); whole = false; }
+                next.clear();
+                for (auto& p : parts) {
+                    if (!overlap(p, h)) { next.push_back(p); continue; }
+                    const float top = std::max(p.y, h.y), bottom = std::min(p.bottom(), h.bottom());
+                    if (top > p.y) next.push_back({p.x, p.y, p.w, top - p.y});
+                    if (bottom < p.bottom()) next.push_back({p.x, bottom, p.w, p.bottom() - bottom});
+                    if (h.x > p.x) next.push_back({p.x, top, h.x - p.x, bottom - top});
+                    if (h.right() < p.right()) next.push_back({h.right(), top, p.right() - h.right(), bottom - top});
+                }
+                parts.swap(next);
+            }
+            if (whole && open) { out.back().ElemCount += i - from; continue; }
+            auto kept = cmd;
+            kept.IdxOffset = from; kept.ElemCount = i - from;
+            open = whole;
+            if (whole) { out.push_back(kept); continue; }
+            for (auto& p : parts) if (overlap(p, shape) && reached(p)) { kept.ClipRect = {p.x, p.y, p.right(), p.bottom()}; out.push_back(kept); }
+        }
+    }
+    list->CmdBuffer.swap(out);
+}
+
 // A panel of the game. What belongs to the world behind it is cut there, what plugins add to its rows stays.
 struct Behind { Rect rect; std::vector<Rect> rows; };
 
@@ -75,27 +166,14 @@ inline void cutAround(ImDrawList* list, const Behind& hole) {
         part(c.x, bottom, c.z, c.w);
         part(c.x, top, left, bottom);
         part(right, top, c.z, bottom);
-        // Shapes follow each other, and each has vertices of its own.
         const unsigned end = cmd.IdxOffset + cmd.ElemCount;
         bool open = false;                              // the last command holds the shapes kept just before
         for (unsigned i = cmd.IdxOffset; i + 2 < end;) {
             const unsigned from = i;
-            unsigned last = 0;
-            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-            for (; i + 2 < end; i += 3) {
-                unsigned lowest = ~0u, highest = 0;
-                for (unsigned k = 0; k < 3; ++k) { const unsigned v = list->IdxBuffer[i + k]; lowest = std::min(lowest, v); highest = std::max(highest, v); }
-                if (i != from && lowest > last) break;
-                last = std::max(last, highest);
-                for (unsigned k = 0; k < 3; ++k) {
-                    const auto& v = list->VtxBuffer[cmd.VtxOffset + list->IdxBuffer[i + k]];
-                    x0 = std::min(x0, v.pos.x); y0 = std::min(y0, v.pos.y); x1 = std::max(x1, v.pos.x); y1 = std::max(y1, v.pos.y);
-                }
-            }
-            const Rect shape{x0, y0, x1 - x0, y1 - y0};
+            const Rect shape = nextShape(list, cmd, i, end);
             // A filled box has one color in its middle. A frame has nothing there, an icon or a letter a part of its picture.
             auto filled = [&] {
-                const ImVec2 middle(x0 + shape.w / 2 + .7f, y0 + shape.h / 2 + .3f);
+                const ImVec2 middle(shape.x + shape.w / 2 + .7f, shape.y + shape.h / 2 + .3f);
                 for (unsigned t = from; t < i; t += 3) {
                     const ImDrawVert* v[3];
                     for (unsigned k = 0; k < 3; ++k) v[k] = &list->VtxBuffer[cmd.VtxOffset + list->IdxBuffer[t + k]];
@@ -127,6 +205,7 @@ public:
     const ImDrawList* keep = nullptr;   // this plugin's own drawing is not cut
     float px = 0, py = 0;               // the pointer
     std::vector<Rect> outside;          // cut from the two layers that all plugins share, but from no window
+    std::vector<Rect> fixed;            // cut like `behind`: the parts of the game's interface that always lie on the Atlas
     std::vector<Drawing> drawings;      // of the last frame, while `describe` is on
     ~Mask() { detach(); }
     // From DrawUI, with the overlay's context current. The holes count for this frame only.
@@ -190,7 +269,9 @@ private:
             if (list == keep) continue;
             for (auto& hole : m_holes) cutCommands(list, hole);
             if (list->_OwnerName && (!strcmp(list->_OwnerName, "##Foreground") || !strcmp(list->_OwnerName, "##Background"))) for (auto& hole : outside) cutCommands(list, hole);
-            if (!m_behind.empty() && ofTheWorld(c, list)) for (auto& hole : m_behind) hole.rows.empty() ? cutCommands(list, hole.rect) : cutAround(list, hole);
+            if ((m_behind.empty() && fixed.empty()) || !ofTheWorld(c, list)) continue;
+            cutShapes(list, fixed);
+            for (auto& hole : m_behind) hole.rows.empty() ? cutCommands(list, hole.rect) : cutAround(list, hole);
         }
     }
 };

@@ -218,6 +218,82 @@ inline std::vector<Found> atlasWindowsIn(const std::vector<Node>& nodes, const s
     }
     return out;
 }
+// The parts of the interface that always lie on the Atlas: the title with its buttons, the columns at the sides, the globes
+// with flasks and skills, and the army. Empty while the Atlas is closed. The elements tell where they are, but not how
+// far the art around them reaches: that is measured on screenshots at a height of 1440, and grows with the screen.
+inline std::vector<Rect> fixedOnAtlas(const std::vector<Node>& nodes, float screenW, float screenH, uintptr_t* atlas = nullptr) {
+    const float k = screenH / 1440;
+    std::vector<Rect> out;
+    int world = -1;
+    for (size_t i = 0; i < nodes.size() && world < 0; ++i) if (nodes[i].name == "WorldScreen") world = static_cast<int>(i);
+    if (world < 0) return out;
+    if (atlas) *atlas = nodes[world].id;
+    auto add = [&](float x0, float y0, float x1, float y1) {
+        x0 = std::max(x0, 0.f); y0 = std::max(y0, 0.f); x1 = std::min(x1, screenW); y1 = std::min(y1, screenH);
+        if (x1 > x0 && y1 > y0) out.push_back({x0, y0, x1 - x0, y1 - y0});
+    };
+    auto pad = [&](const Rect& r, float by) { add(r.x - by * k, r.y - by * k, r.right() + by * k, r.bottom() + by * k); };
+    auto circle = [&](float x, float y, float radius, float from, float to) {
+        const float step = std::max(8 * k, radius / 9);
+        for (float t = from; t < to; t += step) {
+            const float b = std::min(t + step, to), d = t <= y && b >= y ? 0 : std::min(std::abs(t - y), std::abs(b - y)), half = std::sqrt(std::max(0.f, radius * radius - d * d));
+            add(x - half, t, x + half, b);
+        }
+    };
+    auto parent = [&](size_t i, int up = 1) { int p = static_cast<int>(i); while (up-- && p >= 0) p = nodes[p].parent; return p; };
+    auto named = [&](int i, const char* name) { return i >= 0 && nodes[i].name == name; };
+    std::vector<char> column(nodes.size()), orb(nodes.size());      // in one of the columns at the left, in a globe
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        auto& n = nodes[i];
+        auto& r = n.rect;
+        const int p = parent(i);
+        if (p < 0) continue;
+        orb[i] = orb[p] || n.name == "left_orb_anchor" || n.name == "right_orb_anchor" || n.name == "mana_orb";
+        column[i] = column[p];
+        if (!n.ok || r.w < 5 || r.h < 5) continue;
+        const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        const bool within = cx > 0 && cy > 0 && cx < screenW && cy < screenH;
+        if (n.name == "header" && p == world) add(r.x + 121 * k, r.y, r.right() - 121 * k, r.y + 72 * k);
+        else if (n.name == "act_buttons_layout") add(r.x + 3 * k, r.y + 6 * k, r.right() - 3 * k, r.bottom() - 11 * k);
+        else if (named(p, "search_bar_frame")) pad(r, 6);
+        else if (n.name == "quest_selector") add(r.x + 48 * k, r.y, r.x + 252 * k, r.y + 90 * k);
+        else if (named(p, "quest_selector") && r.w < 60 * k && r.h < 60 * k) circle(cx, cy, 27 * k, cy - 27 * k, cy + 27 * k);
+        else if (n.name == "endgame_quick_travel_buttons_container") add(r.right() - 36 * k, r.y - 94 * k, r.right(), r.bottom());
+        else if (n.name == "show_popups_button" || named(parent(i, 2), "endgame_quick_travel_buttons_container")) {
+            const float radius = r.w / 2 + (n.name == "show_popups_button" ? 0 : 6 * k);
+            circle(cx, cy, radius, cy - radius, cy + radius);
+        }
+        else if (named(p, "conquerors_unit_comp_w_manage_button")) pad(r, 3);
+        else if (n.name == "chatButton" || named(p, "clock")) pad(r, 2);
+        else if (n.name == "experience_bar") add(r.x, r.y + 2 * k, r.right(), screenH);
+        else if (orb[i] && r.w > 150 * k && r.w < 260 * k && r.h > 20 * k && r.h < 40 * k) pad(r, 0);          // life, ward, mana and so on in numbers
+        else if (n.name == "HUDLeft" || n.name == "HUDRight") {
+            // Both sides mirror each other. x counts from the edge of the screen, y from the top of the frame.
+            const bool left = n.name == "HUDLeft";
+            auto part = [&](float x0, float y0, float x1, float y1) {
+                const float edge = left ? r.x + 68 * k : r.right() - 68 * k;
+                left ? add(edge + x0 * k, r.y + y0 * k, edge + x1 * k, r.y + y1 * k) : add(edge - x1 * k, r.y + y0 * k, edge - x0 * k, r.y + y1 * k);
+            };
+            circle(left ? r.x + 236 * k : r.right() - 235 * k, r.y + 161 * k, 145 * k, r.y + 16 * k, r.y + 102 * k);
+            left ? part(25, 12, 168, 29) : part(32, 0, 72, 47);     // the heads of the statues
+            part(0, left ? 29.f : 47.f, 168, 102);
+            part(0, 102, 640, 126);
+            part(0, 126, 706, 259);
+            part(0, 259, 735, 304);
+        }
+        // The columns at the left are frames of their own at the edge, some of them in one as large as the screen.
+        const bool top = p == world || (parent(i, 2) == world && nodes[p].ok && nodes[p].rect.w > screenW * .9f && nodes[p].name != "map_control");
+        if (top && std::abs(r.x) < 5 && r.w <= 160 * k && r.h <= 700 * k) {
+            column[i] = 1;
+            if (r.h <= 100 * k) add(0, r.y, r.right(), r.bottom());
+        } else if (column[i] && within && r.w >= 30 * k && r.h >= 30 * k && r.w <= 140 * k && r.h <= 140 * k) {
+            // A big button is drawn smaller than its element.
+            if (r.w > 100 * k) add(0, r.y + 8 * k, r.right() - 14 * k, r.bottom() - 8 * k);
+            else add(r.x < 40 * k ? 0 : r.x - 3 * k, r.y - 5 * k, r.right() + 5 * k, r.bottom() + 5 * k);
+        }
+    }
+    return out;
+}
 // The list of a stash tab that scrolls. rect: the part that is shown, area: how far its items reach, id: the element that
 // moves with them, 0 if only the items themselves tell. Nothing if all of them are in view.
 // The game clips what it draws, but the items keep their places, so prices are drawn for those out of view as well.

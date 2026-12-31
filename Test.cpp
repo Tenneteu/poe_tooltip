@@ -138,6 +138,23 @@ static int finderTests() {
     s = stash({{6, {37, 250, 770, 755}, "", ""}, {7, {37, 250, 770, 755}, "", ""}, {8, {37, 170, 64, 64}, "", ""}, {8, {37, -20, 64, 64}, "", ""}, {8, {37, 300, 64, 64}, "", ""}, {6, {40, 180, 60, 50}, "", ""}});
     CHECK(!s.id && s.owner >= 8 && s.rect.y == 250 && s.area.y == -20);                                       // also above the list, on the buttons
     CHECK(!scrolledList(win, W, H).owner);
+    // What always lies on the Atlas. Places from the dump files, what is around them from screenshots.
+    auto fixed = [&](std::vector<Part> parts, float w = 3440, float h = 1440) {
+        std::vector<Node> n{node(1, {0, 0, w, h})};
+        for (auto& p : parts) { n.push_back(node(n.size() + 1, p.r, p.name, p.parent)); n.back().depth = n[p.parent].depth + 1; }
+        return fixedOnAtlas(n, w, h);
+    };
+    const std::vector<Part> hud{{0, {0, 0, W, H}, "WorldScreen", ""}, {1, {0, 0, 4300, 1800}, "map_control", ""}, {2, {5, 700, 60, 60}, "", ""}, {1, {1234, 0, 972, 108}, "header", ""}, {4, {1332, 68, 775, 57}, "act_buttons_layout", ""},
+        {1, {3188, 0, 887, 1440}, "quest_selector", ""}, {6, {3334, 184, 108, 891}, "endgame_quick_travel_buttons_container", ""}, {7, {3334, 184, 90, 891}, "", ""}, {8, {3352, 230, 72, 72}, "", ""}, {1, {0, 180, 72, 450}, "", ""}, {10, {9, 270, 108, 108}, "", ""}, {10, {-598, 219, 46, 46}, "", ""},
+        {1, {0, 0, W, H}, "conquerors_unit_comp_parent", ""}, {13, {1474, 1239, 493, 176}, "conquerors_unit_comp_w_manage_button", ""}, {14, {1534, 1239, 432, 176}, "", ""}, {0, {0, 0, W, H}, "HUD", ""}, {16, {-68, 1136, 853, 304}, "HUDLeft", ""}, {16, {2655, 1136, 853, 304}, "HUDRight", ""}};
+    auto covered = [&](const std::vector<Rect>& r, float x, float y) { return std::any_of(r.begin(), r.end(), [&](auto& q) { return q.contains(x, y); }); };
+    const auto lies = fixed(hud);
+    for (auto [x, y] : {std::pair{1720.f, 40.f}, {1386.f, 95.f}, {2045.f, 95.f}, {3340.f, 45.f}, {3388.f, 266.f}, {3430.f, 600.f}, {50.f, 324.f}, {1600.f, 1300.f}, {167.f, 1297.f}, {270.f, 1210.f}, {350.f, 1350.f}, {690.f, 1300.f}, {3273.f, 1297.f}, {2957.f, 1300.f}, {2750.f, 1300.f}, {3435.f, 1430.f}}) CHECK(covered(lies, x, y));
+    for (auto [x, y] : {std::pair{1720.f, 140.f}, {1300.f, 40.f}, {3350.f, 230.f}, {3300.f, 266.f}, {130.f, 324.f}, {35.f, 730.f}, {290.f, 1165.f}, {450.f, 1200.f}, {3150.f, 1165.f}, {3000.f, 1220.f}, {1720.f, 700.f}, {1200.f, 1380.f}}) CHECK(!covered(lies, x, y));
+    auto closed = hud; closed[0].name = ""; CHECK(fixed(closed).empty());
+    auto smaller = hud; for (auto& p : smaller) p.r = {p.r.x / 2, p.r.y / 2, p.r.w / 2, p.r.h / 2};                 // half the size: the same at half the place
+    const auto half = fixed(smaller, W / 2, H / 2);
+    CHECK(half.size() == lies.size()); for (size_t i = 0; i < half.size(); ++i) CHECK(std::abs(half[i].x * 2 - lies[i].x) < .1f && std::abs(half[i].bottom() * 2 - lies[i].bottom()) < .1f);
     std::cout << "PASS - rules for tooltips and windows\n";
     return 0;
 }
@@ -163,8 +180,8 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
     case runePanel: return set(200, 200, 300, 150);
-    case castleList: return castles == 3 ? set(200, 200, 240, 150) : castles == 2 ? set(0, 40, 330, 210) : set(0, 0, 370, 600);
-    case castle: return castles == 3 ? set(200, 120, 240, 300) : set(10, 80, 200, 20);
+    case castleList: return castles == 4 ? set(0, 0, 800, 600) : castles == 3 ? set(200, 200, 240, 150) : castles == 2 ? set(0, 40, 330, 210) : set(0, 0, 370, 600);
+    case castle: return castles == 4 ? set(215, 262, 60, 20) : castles == 3 ? set(200, 120, 240, 300) : set(10, 80, 200, 20);
     case runeTitle: return set(300, 205, 100, 15);
     case runeRow: return set(210, 250, 280, 40);
     case gem: case gemLine: return set(510, 200, 220, 160);
@@ -210,7 +227,7 @@ HostAbi host(void* imgui) {
         for (int i = 0; i < n; ++i) { o[i] = {}; o[i].ok = rect(a[i], &o[i].x, &o[i].y, &o[i].w, &o[i].h); }
         return n;
     };
-    h.ui_get_control_name = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castleList && castles == 3 ? "stash_control" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s); };
+    h.ui_get_control_name = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castleList && castles == 3 ? "stash_control" : a == castleList && castles == 4 ? "WorldScreen" : a == castle && castles == 4 ? "chatButton" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s); };
     h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castle ? "Garukhan Hold" : a == runeTitle ? "Runeshape Combinations" : a == runeRow ? "Skill Level 20: Verisium Manifestations" : a == gemLine ? "Verisium Manifestations" : a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line && weapon ? "Physical Damage: 10-20\nAttacks per Second: 2.00" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; if (a == runeTitle) o->parent_addr = runePanel; o->valid = 1; return 1; };
     h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
@@ -454,6 +471,45 @@ static int pluginTests() {
         mock::castles = 0; draw(p); CHECK(beside() == 8);
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.list().owner); mock::grid = 1;
     }
+    {   // What always lies on the Atlas: only the Atlas overlay is cut there, and only while the Atlas is open.
+        mock::grid = 0; mock::pointerX = 620; mock::castles = 4;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        p.opt = {}; p.apply();
+        auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
+        for (int i = 0; i < 60; ++i) { draw(p); Sleep(10); CHECK(inside() == 4); }
+        mock::atlas = 1; CHECK(until([&] { return !lit(225, 270); }) && inside() == 3 && beside() == 8 && lit(225, 255) && lit(225, 290) && lit(212, 270));
+        mock::menu = 1; draw(p); CHECK(inside() == 4); mock::menu = 0; CHECK(until([&] { return inside() == 3; }));
+        p.opt.hide = false; draw(p); CHECK(inside() == 4); p.opt.hide = true; draw(p); CHECK(inside() == 3);
+        mock::atlas = 0; CHECK(until([&] { return inside() == 4; }) && p.watcher.fixed().rects.empty());
+        p.OnDisable(); ImGui::DestroyContext(c); mock::grid = 1; mock::castles = 0;
+    }
+    {   // Cutting many holes shape by shape: what is left is what was there, but for the holes.
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {3440, 1440}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        std::vector<Rect> holes; for (int i = 0; i < 12; ++i) for (int k = 0; k < 11; ++k) holes.push_back({200.f + i * 230 + (k - 5) * (k - 5), 300.f + k * 8, 80.f - 2 * (k - 5) * (k - 5), 8});
+        holes.push_back({230, 340, 300, 60});           // some lie over each other
+        ImGui::NewFrame();
+        auto* b = ImGui::GetBackgroundDrawList();
+        for (int i = 0; i < 40; ++i) { b->AddLine({i * 80.f, 0}, {3400 - i * 70.f, 700}, ~0u, 2); b->AddRectFilled({i * 85.f, 280.f + i % 7 * 20}, {i * 85.f + 60, 300.f + i % 7 * 20}, ~0u, 4); b->AddText({i * 85.f, 285.f + i % 7 * 20}, ~0u, "Defiled Village"); }
+        ImGui::Render();
+        std::vector<char> before; for (float y = 203; y < 480; y += 3.7f) for (float x = 101; x < 1200; x += 5.3f) before.push_back(lit(x, y));
+        cutShapes(b, holes);
+        size_t i = 0, wrong = 0, gone = 0;
+        for (float y = 203; y < 480; y += 3.7f) for (float x = 101; x < 1200; x += 5.3f, ++i) {
+            const bool hole = std::any_of(holes.begin(), holes.end(), [&](auto& r) { return r.contains(x, y); });
+            wrong += lit(x, y) != (before[i] && !hole); gone += before[i] && hole;
+        }
+        CHECK(!wrong); CHECK(gone > 100); CHECK(b->CmdBuffer.Size < 2500);
+        // As much as an Atlas full of labels. The time is that of one frame.
+        ImGui::NewFrame(); b = ImGui::GetBackgroundDrawList();
+        for (int i = 0; i < 600; ++i) { b->AddRectFilled({i * 97 % 3400 + 0.f, i * 53 % 1400 + 0.f}, {i * 97 % 3400 + 90.f, i * 53 % 1400 + 22.f}, ~0u); b->AddText({i * 97 % 3400 + 0.f, i * 53 % 1400 + 0.f}, ~0u, "Defiled Village"); b->AddLine({i * 97 % 3400 + 0.f, i * 53 % 1400 + 0.f}, {i * 97 % 3400 + 300.f, i * 53 % 1400 + 200.f}, ~0u, 2); }
+        ImGui::Render();
+        const int vertices = b->VtxBuffer.Size; LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+        cutShapes(b, holes); QueryPerformanceCounter(&t1);
+        std::cout << vertices << " vertices, " << holes.size() << " holes: " << (t1.QuadPart - t0.QuadPart) * 1000. / f.QuadPart << " ms, " << b->CmdBuffer.Size << " commands\n";
+        ImGui::DestroyContext(c);
+    }
     {   // The host says which tooltip is up: no bag open, any pointer, gone in the same frame.
         mock::grid = 0; mock::pointerX = 700; mock::told = 0;
         auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -482,9 +538,9 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.1.1");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.2.0");
     FreeLibrary(dll);
-    std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, scrolled stash tab, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
+    std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, scrolled stash tab, fixed interface of the Atlas, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
 }
 int main() { return tierTests() || finderTests() || pluginTests(); }

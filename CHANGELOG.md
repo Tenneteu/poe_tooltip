@@ -2,6 +2,10 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 1.2.0
+
+- On the Atlas, map names, icons and route lines no longer run over the game's own interface: the title and act buttons, the button columns at both sides, the life and mana globes, flasks, skills and the army bar.
+
 ## 1.1.1
 
 - In stash tabs that scroll, such as Gems, prices of items that are scrolled out of view are no longer drawn over the rest of the stash, the life globe and the flasks.

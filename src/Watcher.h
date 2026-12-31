@@ -23,6 +23,8 @@ inline bool writeFile(const std::filesystem::path& file, const std::string& text
     out.flush();
     return out.good();
 }
+// What always lies on the Atlas, and the element of the Atlas itself.
+struct Fixed { uintptr_t atlas = 0; std::vector<Rect> rects; };
 class Watcher {
 public:
     std::atomic<bool> record{false}, tiers{true}, level{true}, damage{true};
@@ -57,6 +59,7 @@ public:
     std::vector<Found> panels() const { std::lock_guard lock(m_mutex); return m_panels; }
     // The scrolling list of the open stash tab, owner 0 if there is none.
     Found list() const { std::lock_guard lock(m_mutex); return m_list; }
+    Fixed fixed() const { std::lock_guard lock(m_mutex); return m_fixed; }
     void dumpIn(int ms) { m_dumpAt = GetTickCount64() + ms; }
     bool dumping() const { return record || m_dumpAt; }
     void setDrawings(const std::vector<Drawing>& d) { std::lock_guard lock(m_mutex); m_drawings = d; }
@@ -72,6 +75,7 @@ private:
     bool m_stop = false;
     std::vector<Found> m_found, m_panels;
     Found m_window, m_panel, m_list;
+    Fixed m_fixed;
     std::vector<uintptr_t> m_rows;
     std::vector<Drawing> m_drawings;
     std::atomic<int> m_faults{0}, m_written{0}, m_elements{0};
@@ -104,7 +108,7 @@ private:
     void loop() {
         for (;;) {
             const bool ok = guarded(this);
-            if (!ok) { ++m_faults; publish({}); setWell({}); setRunes({}); setLarge({}); m_names.clear(); forget(); }
+            if (!ok) { ++m_faults; publish({}); setWell({}); setRunes({}); setLarge({}); setFixed({}); m_names.clear(); forget(); }
             std::unique_lock lock(m_mutex);
             if (m_wake.wait_for(lock, std::chrono::milliseconds(!ok ? 2000 : m_gridOpen || m_atlasOpen || m_told ? 25 : 90), [&] { return m_stop; })) return;
         }
@@ -123,10 +127,10 @@ private:
         const auto screen = g.GetScreenSize();
         POINT p{};
         if (!g.IsInGame() || !g.IsForeground() || g.IsMenuVisible() || screen.Height <= 0 || screen.Width <= 0 ||
-            !window || !pointer(window, p)) { publish({}); setWell({}); setRunes({}); setLarge({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
+            !window || !pointer(window, p)) { publish({}); setWell({}); setRunes({}); setLarge({}); setFixed({}); forget(); m_gridOpen = m_atlasOpen = false; return; }
         const auto now = GetTickCount64();
         const auto area = static_cast<uint64_t>(g.GetAreaChangeCounter());
-        if (area != m_area) { m_area = area; m_names.clear(); setWell({}); setRunes({}); setLarge({}); m_runesTitle = 0; forget(); }
+        if (area != m_area) { m_area = area; m_names.clear(); setWell({}); setRunes({}); setLarge({}); setFixed({}); m_runesTitle = 0; forget(); }
         if (now - m_gridAt > 300) {
             // Is a bag, stash or shop on screen? The answer to the scan is taken on the next round.
             m_gridAt = now; m_grids.clear();
@@ -136,7 +140,7 @@ private:
             m_ctx->Inventory.Scan(-1);
         }
         const float px = static_cast<float>(p.x), py = static_cast<float>(p.y), w = static_cast<float>(screen.Width), h = static_cast<float>(screen.Height);
-        if (now - m_atlasAt > 200) { m_atlasAt = now; m_atlasOpen = shown(m_ctx->Atlas.GetPanel()); if (!m_atlasOpen) m_maps.clear(); }
+        if (now - m_atlasAt > 200) { m_atlasAt = now; m_atlasOpen = shown(m_ctx->Atlas.GetPanel()); if (!m_atlasOpen) { m_maps.clear(); setFixed({}); } }
         if (m_well.id && !shown(m_well.id)) setWell({});
         if (now - m_wellAt > (m_offers < 0 ? 1000u : 300u)) { m_wellAt = now; setWell(findWell(w, h)); }
         findRunes(now, w, h);
@@ -259,6 +263,7 @@ private:
         setRunes({});
     }
     void setLarge(const std::vector<Found>& f, const Found& list = {}) { m_large = f; std::lock_guard lock(m_mutex); m_panels = f; m_list = list; }
+    void setFixed(Fixed f) { std::lock_guard lock(m_mutex); m_fixed = std::move(f); }
     void findLarge(uint64_t now, float w, float h) {
         if (std::any_of(m_large.begin(), m_large.end(), [&](auto& f) { return !shown(f.id); })) {
             auto left = m_large;
@@ -275,6 +280,9 @@ private:
         if (m_runes.id) for (auto i = static_cast<int>(nodes.size()) - 1; i >= 0; --i) if (nodes[i].id == m_runes.id)
             for (int a = i; a >= 0; a = nodes[a].parent) std::erase_if(panels, [&](auto& f) { return f.id == nodes[a].id; });
         setLarge(panels, scrolledList(nodes, w, h));
+        Fixed fixed;
+        if (m_atlasOpen) fixed.rects = fixedOnAtlas(nodes, w, h, &fixed.atlas);
+        setFixed(std::move(fixed));
     }
     void setWell(const Found& f) { m_well = f; std::lock_guard lock(m_mutex); m_window = f; }
     // The host says when modifiers are on offer, but not where. The window is the one that holds the item they are for.
@@ -454,6 +462,8 @@ private:
         j["panels"] = json::array();
         for (auto& f : m_large) j["panels"].push_back({{"id", hex(f.id)}, {"rect", box(f.rect)}});
         const auto scrolled = list();
+        j["atlas_fixed"] = json::array();
+        for (auto& r : fixed().rects) j["atlas_fixed"].push_back(box(r));
         j["stash_list"] = {{"id", hex(scrolled.id)}, {"owner", hex(scrolled.owner)}, {"rect", box(scrolled.rect)}, {"area", box(scrolled.area)}};
         const auto tip = ui.ReadGameTooltip();
         j["game_tooltip"] = {{"supported", tip.Supported}, {"status", tip.Status}, {"kind", static_cast<int>(tip.Kind)}, {"owner", hex(tip.Element)}, {"id", hex(tip.TooltipElement)}, {"entity", hex(tip.ItemEntity)},
