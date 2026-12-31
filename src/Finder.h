@@ -218,6 +218,66 @@ inline std::vector<Found> atlasWindowsIn(const std::vector<Node>& nodes, const s
     }
     return out;
 }
+// The list of a stash tab that scrolls. rect: the part that is shown, area: how far its items reach, id: the element that
+// moves with them, 0 if only the items themselves tell. Nothing if all of them are in view.
+// The game clips what it draws, but the items keep their places, so prices are drawn for those out of view as well.
+inline Found scrolledList(const std::vector<Node>& nodes, float screenW, float screenH) {
+    const float k = screenH / 1440;
+    std::vector<char> in(nodes.size());
+    int page = -1;
+    for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+        auto& n = nodes[i];
+        const bool below = n.parent >= 0 && in[n.parent];
+        in[i] = below || n.name == "stash_control";
+        // Tabs can be in a folder: the innermost page counts.
+        if (in[i] && n.ok && (page < 0 || (below && nodes[n.parent].name == "pages_container" && n.depth > nodes[page].depth))) page = i;
+    }
+    if (page < 0) return {};
+    const Rect whole = nodes[page].rect;
+    if (whole.w < 300 * k || whole.h < 200 * k || whole.x < -5 || whole.right() > screenW + 5) return {};
+    std::fill(in.begin(), in.end(), char(0));
+    in[page] = 1;
+    for (size_t i = page + 1; i < nodes.size(); ++i) {
+        auto& n = nodes[i];
+        if (n.parent < 0 || !in[n.parent]) continue;
+        in[i] = 1;
+        auto& around = nodes[n.parent];
+        if (!n.ok || !around.ok || n.rect.h < around.rect.h * 1.05f || n.rect.w < 300 * k || around.rect.h < 200 * k || !whole.covers({around.rect.x + 8, around.rect.y + 8, around.rect.w - 16, around.rect.h - 16})) continue;
+        if (n.rect.w > around.rect.w * 1.05f || std::abs(n.rect.x - around.rect.x) > 60 * k) continue;
+        Found f; f.id = n.id; f.owner = around.id; f.rect = around.rect; f.area = n.rect;
+        return f;
+    }
+    // No such element: the items tell, by lying outside of an element that they belong to.
+    auto item = [&](size_t i) {
+        auto& r = nodes[i].rect;
+        return in[i] && nodes[i].ok && r.w >= 30 * k && r.h >= 30 * k && r.w <= 160 * k && r.h <= 320 * k && r.x >= nodes[page].rect.x - 5 && r.right() <= nodes[page].rect.right() + 5;
+    };
+    auto outside = [](const Rect& r, const Rect& of) { const float y = r.y + r.h / 2; return y < of.y || y >= of.bottom(); };
+    int frame = page;
+    for (size_t i = page + 1; i < nodes.size(); ++i) if (item(i)) for (int a = nodes[i].parent; a > page; a = nodes[a].parent) {
+        auto& r = nodes[a].rect;
+        if (nodes[a].ok && r.w >= 300 * k && r.h >= 200 * k && r.h < nodes[frame].rect.h && nodes[page].rect.covers(r) && outside(nodes[i].rect, r)) frame = a;
+    }
+    const Rect shown = nodes[frame].rect;
+    float top = FLT_MAX, bottom = -FLT_MAX;
+    for (size_t i = page + 1; i < nodes.size(); ++i) {
+        auto& r = nodes[i].rect;
+        if (!item(i) || !outside(r, shown)) continue;
+        top = std::min(top, r.y); bottom = std::max(bottom, r.bottom());
+    }
+    if (bottom < top) return {};
+    top = std::min(top, shown.y); bottom = std::max(bottom, shown.bottom());
+    Found f; f.owner = nodes[frame].id; f.rect = shown; f.area = {shown.x, top, shown.w, bottom - top};
+    return f;
+}
+// What to cut above and below the part that is shown. A price reaches a little out of its item.
+inline std::vector<Rect> outOfView(const Rect& shown, const Rect& all, float screenH) {
+    const float pad = 12 * screenH / 1440, x = shown.x - pad, w = shown.w + 2 * pad;
+    std::vector<Rect> out;
+    if (all.y < shown.y) out.push_back({x, all.y - pad, w, shown.y - all.y + pad});
+    if (all.bottom() > shown.bottom()) out.push_back({x, shown.bottom(), w, all.bottom() - shown.bottom() + pad});
+    return out;
+}
 // The rows of the panel nodes[i].id == panel: as wide as a list in it, and as high as a line with icons.
 inline std::vector<uintptr_t> rowsIn(const std::vector<Node>& nodes, const Found& panel, float screenH) {
     const float k = screenH / 1440;

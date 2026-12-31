@@ -62,6 +62,7 @@ struct Tooltip final : PluginSDK::Plugin {
         auto& g = ctx()->Game;
         std::vector<Rect> cut;
         std::vector<Behind> behind;
+        std::vector<Rect> outside;
         std::vector<std::pair<Tag, Rect>> tags;
         POINT p{};
         if (g.IsInGame() && g.IsForeground() && !g.IsMenuVisible() && Watcher::pointer(g.GetGameWindow(), p)) {
@@ -97,11 +98,17 @@ struct Tooltip final : PluginSDK::Plugin {
                 for (auto& r : ctx()->Ui.ComputeScreenRects(watcher.rows())) if (r.ok) b.rows.push_back({r.x, r.y, r.w, r.h});
                 behind.push_back(std::move(b));
             }
+            if (auto f = watcher.list(); f.owner && ctx()->Ui.IsVisible(f.owner)) {
+                // Read in every frame, because it moves.
+                if (Rect r; f.id && ctx()->Ui.ComputeScreenRect(f.id, r.x, r.y, r.w, r.h)) f.area = r;
+                outside = outOfView(f.rect, f.area, static_cast<float>(screen.Height));
+            }
             for (auto& f : watcher.panels()) if (ctx()->Ui.IsVisible(f.id)) behind.push_back({f.rect, {}});
         }
         mask.keep = drawTags(tags);
         holes = static_cast<int>(cut.size());
-        if (!opt.hide) { cut.clear(); behind.clear(); }
+        if (!opt.hide) { cut.clear(); behind.clear(); outside.clear(); }
+        mask.outside = std::move(outside);
         mask.describe = watcher.dumping();
         mask.px = static_cast<float>(p.x); mask.py = static_cast<float>(p.y);
         if (mask.describe) watcher.setDrawings(mask.drawings);
@@ -147,7 +154,7 @@ struct Tooltip final : PluginSDK::Plugin {
     void DrawSettings() override {
         if (!HostCompatible() || !ctx()->ImGuiContext) return;
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
-        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for all tooltips of the game (items, skill gems, passives, buttons) and for maps on the Atlas. Before POEFixer 438 only for items while a bag, stash or shop is open. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel, the castle list, other large panels and every window on the Atlas the radar and the Atlas overlay are hidden. Prices stay, and so do the windows of other plugins. Bags, stashes and shops are left as they are.");
+        ImGui::TextWrapped("Hides the overlays of all plugins where the game shows a tooltip, so that you can read it. Everything beside the tooltip stays. Works for all tooltips of the game (items, skill gems, passives, buttons) and for maps on the Atlas. Before POEFixer 438 only for items while a bag, stash or shop is open. The Well of Souls window is kept clear too, while it offers modifiers. Behind the Runeshape Combinations panel, the castle list, other large panels and every window on the Atlas the radar and the Atlas overlay are hidden. Prices stay, and so do the windows of other plugins. Bags, stashes and shops are left as they are, but prices of items that are scrolled out of view in a stash tab are hidden.");
         ImGui::Checkbox("Hide overlays behind tooltips and game windows", &opt.hide);
         ImGui::Checkbox("Show the tiers of modifiers", &opt.tiers);
         ImGui::SetItemTooltip("On magic and rare items, without holding Alt. Gold is tier 1, green is tier 2, grey is every weaker one.\nT1+T4 means that the game added two modifiers up in one line.\nNeeds the game in English. Not on waystones, and not on modifiers with only one tier.");
@@ -169,4 +176,4 @@ struct Tooltip final : PluginSDK::Plugin {
 }
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() { return new Tooltip; }
 extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","1.1.0","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and shows the tiers of modifiers, the item level and the damage per second of weapons.")
+POEFIXER_PLUGIN_INFO("poe_tooltip","Tooltip","1.1.1","Tenneteu","Hides the overlays of all plugins where the game shows a tooltip, so that you can read it, and shows the tiers of modifiers, the item level and the damage per second of weapons.")

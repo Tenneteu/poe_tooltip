@@ -2,6 +2,10 @@
 
 What changed for the user, one section per version from now on. POEFixer shows it with the update, and a release without it fails.
 
+## 1.1.1
+
+- In stash tabs that scroll, such as Gems, prices of items that are scrolled out of view are no longer drawn over the rest of the stash, the life globe and the flasks.
+
 ## 1.1.0
 
 - New option "Show the damage per second of weapons": weapon tooltips show the physical damage per second (pDPS) and the elemental one (eDPS, fire, cold and lightning together) beside the damage lines. It is on at first and needs the game in English.

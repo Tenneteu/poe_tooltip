@@ -126,6 +126,7 @@ public:
     bool describe = false;
     const ImDrawList* keep = nullptr;   // this plugin's own drawing is not cut
     float px = 0, py = 0;               // the pointer
+    std::vector<Rect> outside;          // cut from the two layers that all plugins share, but from no window
     std::vector<Drawing> drawings;      // of the last frame, while `describe` is on
     ~Mask() { detach(); }
     // From DrawUI, with the overlay's context current. The holes count for this frame only.
@@ -188,6 +189,7 @@ private:
         for (auto* viewport : c->Viewports) for (auto* list : viewport->DrawDataP.CmdLists) {
             if (list == keep) continue;
             for (auto& hole : m_holes) cutCommands(list, hole);
+            if (list->_OwnerName && (!strcmp(list->_OwnerName, "##Foreground") || !strcmp(list->_OwnerName, "##Background"))) for (auto& hole : outside) cutCommands(list, hole);
             if (!m_behind.empty() && ofTheWorld(c, list)) for (auto& hole : m_behind) hole.rows.empty() ? cutCommands(list, hole.rect) : cutAround(list, hole);
         }
     }

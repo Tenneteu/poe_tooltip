@@ -17,7 +17,7 @@ In POEFixer choose **Add from GitHub** and enter `https://github.com/Tenneteu/po
 - **The castle list and other large panels:** the radar and the Atlas overlay are hidden behind panels at the left or right edge of the screen and large windows in the middle, such as Reserve Troops and the Currency Exchange.
 - **Every window on the Atlas,** whatever its size and place, such as Bookmarks or Doryani's Science.
 
-Behind these panels and windows, prices and the windows of other plugins stay. Bags, stashes and shops are left out, because other plugins mark items there.
+Behind these panels and windows, prices and the windows of other plugins stay. Bags, stashes and shops are left out, because other plugins mark items there. Only in stash tabs that scroll, such as Gems, the prices of items scrolled out of view are hidden.
 
 This works for the drawing of every plugin, and for the map names and lines of POEFixer's own Atlas overlay. The other plugins need no changes. While the POEFixer menu is open, nothing is hidden.
 

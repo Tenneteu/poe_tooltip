@@ -44,7 +44,7 @@ public:
         m_wake.notify_all();
         if (m_thread.joinable()) m_thread.join();
         std::lock_guard lock(m_mutex);
-        m_found.clear(); m_window = {}; m_panel = {}; m_rows.clear(); m_panels.clear();
+        m_found.clear(); m_window = {}; m_panel = {}; m_rows.clear(); m_panels.clear(); m_list = {};
     }
     bool running() const { return m_thread.joinable(); }
     std::vector<Found> found() const { std::lock_guard lock(m_mutex); return m_found; }
@@ -55,6 +55,8 @@ public:
     std::vector<uintptr_t> rows() const { std::lock_guard lock(m_mutex); return m_rows; }     // of that panel
     // The other large panels of the game that are open.
     std::vector<Found> panels() const { std::lock_guard lock(m_mutex); return m_panels; }
+    // The scrolling list of the open stash tab, owner 0 if there is none.
+    Found list() const { std::lock_guard lock(m_mutex); return m_list; }
     void dumpIn(int ms) { m_dumpAt = GetTickCount64() + ms; }
     bool dumping() const { return record || m_dumpAt; }
     void setDrawings(const std::vector<Drawing>& d) { std::lock_guard lock(m_mutex); m_drawings = d; }
@@ -69,7 +71,7 @@ private:
     std::condition_variable m_wake;
     bool m_stop = false;
     std::vector<Found> m_found, m_panels;
-    Found m_window, m_panel;
+    Found m_window, m_panel, m_list;
     std::vector<uintptr_t> m_rows;
     std::vector<Drawing> m_drawings;
     std::atomic<int> m_faults{0}, m_written{0}, m_elements{0};
@@ -256,12 +258,12 @@ private:
         }
         setRunes({});
     }
-    void setLarge(const std::vector<Found>& f) { m_large = f; std::lock_guard lock(m_mutex); m_panels = f; }
+    void setLarge(const std::vector<Found>& f, const Found& list = {}) { m_large = f; std::lock_guard lock(m_mutex); m_panels = f; m_list = list; }
     void findLarge(uint64_t now, float w, float h) {
         if (std::any_of(m_large.begin(), m_large.end(), [&](auto& f) { return !shown(f.id); })) {
             auto left = m_large;
             std::erase_if(left, [&](auto& f) { return !shown(f.id); });
-            setLarge(left);
+            setLarge(left, list());
         }
         if (now - m_largeAt < (m_atlasOpen ? 150u : 300u)) return;
         m_largeAt = now;
@@ -272,7 +274,7 @@ private:
         // Runeshape Combinations has its own rule, which knows how far that panel is drawn.
         if (m_runes.id) for (auto i = static_cast<int>(nodes.size()) - 1; i >= 0; --i) if (nodes[i].id == m_runes.id)
             for (int a = i; a >= 0; a = nodes[a].parent) std::erase_if(panels, [&](auto& f) { return f.id == nodes[a].id; });
-        setLarge(panels);
+        setLarge(panels, scrolledList(nodes, w, h));
     }
     void setWell(const Found& f) { m_well = f; std::lock_guard lock(m_mutex); m_window = f; }
     // The host says when modifiers are on offer, but not where. The window is the one that holds the item they are for.
@@ -451,6 +453,8 @@ private:
         j["runeshape"] = {{"id", hex(m_runes.id)}, {"title", hex(m_runesTitle)}, {"rect", box(m_runes.rect)}, {"rows", rows().size()}};
         j["panels"] = json::array();
         for (auto& f : m_large) j["panels"].push_back({{"id", hex(f.id)}, {"rect", box(f.rect)}});
+        const auto scrolled = list();
+        j["stash_list"] = {{"id", hex(scrolled.id)}, {"owner", hex(scrolled.owner)}, {"rect", box(scrolled.rect)}, {"area", box(scrolled.area)}};
         const auto tip = ui.ReadGameTooltip();
         j["game_tooltip"] = {{"supported", tip.Supported}, {"status", tip.Status}, {"kind", static_cast<int>(tip.Kind)}, {"owner", hex(tip.Element)}, {"id", hex(tip.TooltipElement)}, {"entity", hex(tip.ItemEntity)},
             {"passive", tip.PassiveName}, {"has_rect", tip.Rect.ok}, {"rect", box({tip.Rect.x, tip.Rect.y, tip.Rect.w, tip.Rect.h})}, {"owner_rect", box({tip.ElementRect.x, tip.ElementRect.y, tip.ElementRect.w, tip.ElementRect.h})}};

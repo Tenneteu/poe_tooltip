@@ -120,6 +120,24 @@ static int finderTests() {
     CHECK(a.size() == 1 && a[0].rect.x == 0 && a[0].rect.y == 290 && a[0].rect.right() == 895);                 // with its header and tabs
     CHECK(onAtlas({{1, {1187, 422, 630, 996}, "", ""}, {14, {1400, 440, 170, 55}, "", "Frozen Lake"}, {14, {1500, 529, 0, 0}, "conquerors_faction", ""}}).empty());    // a map's box
     CHECK(onAtlas({{0, {0, 0, 887.4f, 1440}, "", "Stash"}, {14, {19, 119, 849, 933}, "stash_control", ""}}).empty() && onAtlas({{1, {900, 300, 800, 700}, "", ""}}).empty());
+    // A stash tab that scrolls: the page as in the dump files, the list as in a screenshot.
+    auto stash = [&](std::vector<Part> parts) {
+        const std::vector<Part> tab{{0, {0, 0, 887.4f, 1440}, "", ""}, {1, {7, 119, 873, 1030}, "client_area", ""}, {2, {19, 119, 849, 933}, "stash_control", ""}, {3, {19, 119, 849, 943}, "top_level_tabs", ""}, {4, {19, 165, 849, 849}, "pages_container", ""}, {5, {19, 165, 849, 849}, "", ""}};
+        parts.insert(parts.begin(), tab.begin(), tab.end());
+        std::vector<Node> n{node(1, {0, 0, W, H})};
+        for (auto& p : parts) { n.push_back(node(n.size() + 1, p.r, p.name, p.parent)); n.back().depth = n[p.parent].depth + 1; }
+        return scrolledList(n, W, H);
+    };
+    CHECK(!stash({}).owner && !stash({{6, {23, 169, 842, 842}, "", ""}, {7, {23, 169, 70, 70}, "", ""}}).owner);        // an ordinary tab
+    auto s = stash({{6, {37, 250, 770, 755}, "", ""}, {7, {37, -150, 770, 2900}, "", ""}, {8, {37, 1050, 64, 64}, "", ""}});
+    CHECK(s.id == 9 && s.owner == 8 && s.rect.y == 250 && s.area.y == -150);
+    auto o = outOfView(s.rect, s.area, H);
+    CHECK(o.size() == 2 && o[0].bottom() == 250 && o[0].y < -150 && o[1].y == 1005 && o[1].bottom() > 2750 && o[1].x < 34 && o[1].right() < 830);
+    s = stash({{6, {37, 250, 64, 64}, "", ""}, {6, {37, 1100, 64, 64}, "", ""}});                                      // only the items tell
+    CHECK(!s.id && s.owner == 7 && s.rect.bottom() == 1014 && s.area.y == 165 && s.area.bottom() == 1164 && outOfView(s.rect, s.area, H).size() == 1);
+    s = stash({{6, {37, 250, 770, 755}, "", ""}, {7, {37, 250, 770, 755}, "", ""}, {8, {37, 170, 64, 64}, "", ""}, {8, {37, -20, 64, 64}, "", ""}, {8, {37, 300, 64, 64}, "", ""}, {6, {40, 180, 60, 50}, "", ""}});
+    CHECK(!s.id && s.owner >= 8 && s.rect.y == 250 && s.area.y == -20);                                       // also above the list, on the buttons
+    CHECK(!scrolledList(win, W, H).owner);
     std::cout << "PASS - rules for tooltips and windows\n";
     return 0;
 }
@@ -145,8 +163,8 @@ int32_t rect(uintptr_t a, float* x, float* y, float* w, float* t) {
     case stale: return set(230, 120, 310, 130);        // the neighbour's last tooltip, still marked as visible
     case hint: return set(600, 300, 150, 30);
     case runePanel: return set(200, 200, 300, 150);
-    case castleList: return castles == 2 ? set(0, 40, 330, 210) : set(0, 0, 370, 600);
-    case castle: return set(10, 80, 200, 20);
+    case castleList: return castles == 3 ? set(200, 200, 240, 150) : castles == 2 ? set(0, 40, 330, 210) : set(0, 0, 370, 600);
+    case castle: return castles == 3 ? set(200, 120, 240, 300) : set(10, 80, 200, 20);
     case runeTitle: return set(300, 205, 100, 15);
     case runeRow: return set(210, 250, 280, 40);
     case gem: case gemLine: return set(510, 200, 220, 160);
@@ -192,7 +210,7 @@ HostAbi host(void* imgui) {
         for (int i = 0; i < n; ++i) { o[i] = {}; o[i].ok = rect(a[i], &o[i].x, &o[i].y, &o[i].w, &o[i].h); }
         return n;
     };
-    h.ui_get_control_name = [](uintptr_t, char* b, size_t n) -> size_t { if (b && n) *b = 0; return 0; };
+    h.ui_get_control_name = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castleList && castles == 3 ? "stash_control" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s); };
     h.ui.get_text = [](uintptr_t a, char* b, size_t n) -> size_t { const char* s = a == castle ? "Garukhan Hold" : a == runeTitle ? "Runeshape Combinations" : a == runeRow ? "Skill Level 20: Verisium Manifestations" : a == gemLine ? "Verisium Manifestations" : a == choice ? "+20% to something" : a == title ? "The Well of Souls" : a == confirm ? "Confirm" : a == mapLine ? "TREACHEROUS DIG SITE" : a == mapLine2 ? "Augury" : a == line && weapon ? "Physical Damage: 10-20\nAttacks per Second: 2.00" : a == line || a == line2 ? "An Audience with the King" : ""; if (b && n > strlen(s)) strcpy_s(b, n, s); return strlen(s) + 1; };
     h.ui.read = [](uintptr_t a, UiElementAbi* o) -> int32_t { *o = {}; if (a == panel) o->parent_addr = screen; if (a == runeTitle) o->parent_addr = runePanel; o->valid = 1; return 1; };
     h.memory.read_string = [](uintptr_t a, char* b, size_t n) -> size_t { auto s = reinterpret_cast<const char*>(a); if (b && n) strcpy_s(b, n, s); return strlen(s) + 1; };
@@ -424,6 +442,18 @@ static int pluginTests() {
         p.OnDisable(); ImGui::DestroyContext(c); CHECK(p.watcher.panels().empty());
         mock::grid = 1; mock::castles = 0;
     }
+    {   // A stash tab that scrolls: both shared layers are cut above and below what is shown, windows are not.
+        mock::grid = 0; mock::pointerX = 620; mock::castles = 3;
+        auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        HostAbi h2 = mock::host(c);
+        Tooltip p; PluginSDK_AttachHost(&p, &h2, reinterpret_cast<const char*>(dir.u8string().c_str())); p.OnEnable(true);
+        p.opt = {}; p.apply();
+        auto until = [&](auto done) { draw(p); for (int i = 0; i < 400 && !done(); ++i) { Sleep(10); draw(p); } return done(); };
+        CHECK(until([&] { return !lit(275, 150); }) && inside() == 4 && lit(275, 110) && !lit(275, 400) && lit(275, 450) && !lit(225, 150) && !lit(415, 400) && lit(335, 150) && lit(335, 400));
+        mock::menu = 1; draw(p); CHECK(beside() == 8); mock::menu = 0;
+        mock::castles = 0; draw(p); CHECK(beside() == 8);
+        p.OnDisable(); ImGui::DestroyContext(c); CHECK(!p.watcher.list().owner); mock::grid = 1;
+    }
     {   // The host says which tooltip is up: no bag open, any pointer, gone in the same frame.
         mock::grid = 0; mock::pointerX = 700; mock::told = 0;
         auto* c = ImGui::CreateContext(); ImGui::GetIO().DisplaySize = {800, 600}; ImGui::GetIO().IniFilename = nullptr; ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -452,9 +482,9 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.1.0");
+    CHECK(std::string(info->id) == "poe_tooltip" && std::string(info->version) == "1.1.1");
     FreeLibrary(dll);
-    std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
+    std::cout << "PASS - hiding, tooltips told by the host, Atlas, Well of Souls, Runeshape Combinations, large panels, scrolled stash tab, menu, dump file, read failure, disable, shutdown order, older host and DLL exports\n";
     return 0;
 }
 int main() { return tierTests() || finderTests() || pluginTests(); }
